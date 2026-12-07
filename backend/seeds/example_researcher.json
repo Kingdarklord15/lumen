@@ -1,0 +1,16 @@
+{
+  "name": "Example researcher (edit me)",
+  "type": "researcher",
+  "description": "Template seed. Replace the names, IDs and affiliations, then load it from the Workspaces page.",
+  "domain_prompt": "",
+  "rules": {
+    "name_variants": ["Firstname Lastname", "F. Lastname"],
+    "author_ids": [],
+    "affiliations": [],
+    "collaborators": [],
+    "domain_topics": [],
+    "negative_terms": [],
+    "score_cutoff": 0.4
+  },
+  "works": []
+}

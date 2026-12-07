@@ -1,0 +1,12 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pydantic>=2.7
+python-multipart>=0.0.9
+requests>=2.31
+numpy>=1.26
+pillow>=10.0
+pymupdf>=1.24
+beautifulsoup4>=4.12
+filelock>=3.13
+pytest>=8.0
+httpx

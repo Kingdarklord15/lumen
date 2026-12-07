@@ -1,0 +1,9 @@
+{
+  "name": "Solid-state electrolytes (demo)",
+  "type": "topic",
+  "description": "Example topic workspace: lithium solid-state electrolytes, 2018 onward.",
+  "domain_prompt": "battery materials science, solid-state electrolytes, ionic conductivity",
+  "seed": {"query": "solid-state electrolyte lithium ionic conductivity", "topics": ["solid-state electrolyte", "ionic conductivity"], "from_year": 2018},
+  "rules": {"domain_topics": ["electrolyte", "lithium", "ionic conductivity"], "negative_terms": ["blood electrolyte", "sports drink"], "min_similarity": 0.25},
+  "works": []
+}

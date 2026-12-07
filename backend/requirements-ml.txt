@@ -1,0 +1,5 @@
+# Optional: better search and real image search. Large downloads (PyTorch).
+# Without these, Lumen uses a hashing embedder and a visual fingerprint.
+sentence-transformers>=3.0
+open_clip_torch>=2.24
+torch>=2.2
