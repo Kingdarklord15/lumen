@@ -48,7 +48,7 @@ export function FulltextChip({ state }: { state: FulltextState }) {
 export function JobProgress({ job, compact = false }: { job: Job | null; compact?: boolean }) {
   if (!job) return null;
   const pct = Math.round((job.progress || 0) * 100);
-  const label = { harvest: "Building workspace", fetch_oa: "Fetching open-access full text", ingest_upload: "Ingesting PDF", refresh: "Refreshing", review: "Writing review" }[job.kind];
+  const label = { harvest: "Building workspace", fetch_oa: "Fetching open-access full text", ingest_upload: "Ingesting PDF", refresh: "Refreshing", review: "Writing review", reindex: "Indexing full texts" }[job.kind];
   return (
     <div className="card flat stack" style={{ gap: 8 }}>
       <div className="row">

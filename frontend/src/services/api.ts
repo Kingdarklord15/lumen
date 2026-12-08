@@ -1,6 +1,7 @@
 import type {
-  AskResponse, AuthorCandidate, Chunk, ClaimVerdict, FigureHit, Health, Job, PaperDetail, Profile,
-  Publication, SearchHit, Seed, Workspace, WorkspaceStats, WorkspaceType, RefreshSchedule,
+  AskResponse, AuthorCandidate, Chunk, ClaimVerdict, Comparison, Conversation, ExplainLevel, Explanation, FigureHit,
+  Health, Job, PaperDetail, Profile, Publication, Review, SearchHit, Seed, StreamEvent, TrendRadar, Workspace,
+  WorkspaceStats, WorkspaceType, RefreshSchedule,
 } from "../types";
 
 export class ApiError extends Error {
@@ -48,6 +49,47 @@ export interface NewWorkspace {
   member_workspace_ids?: string[];
 }
 
+export interface AskOptions {
+  allowAcquire?: boolean;
+  conversationId?: string | null;
+  publicationIds?: string[] | null;
+}
+
+/** POST a question and read the server-sent events as they arrive. */
+async function askStream(workspaceId: string, question: string, opts: AskOptions, onEvent: (e: StreamEvent) => void,
+                         signal?: AbortSignal): Promise<void> {
+  const res = await fetch(`/api/workspaces/${workspaceId}/ask/stream`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: json({ question, allow_acquire: opts.allowAcquire ?? true, conversation_id: opts.conversationId ?? null,
+                 publication_ids: opts.publicationIds ?? null }),
+    signal,
+  });
+  if (!res.ok || !res.body) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).detail ?? msg; } catch { /* not json */ }
+    throw new ApiError(res.status, msg);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buf.indexOf("\n\n")) !== -1) {
+      const block = buf.slice(0, cut);
+      buf = buf.slice(cut + 2);
+      for (const line of block.split("\n")) {
+        if (line.startsWith("data:")) {
+          try { onEvent(JSON.parse(line.slice(5))); } catch { /* partial or malformed line */ }
+        }
+      }
+    }
+  }
+}
+
 export const api = {
   health: () => req<Health>("/health"),
 
@@ -84,6 +126,27 @@ export const api = {
 
   ask: (workspaceId: string, question: string, allowAcquire = true) =>
     req<AskResponse>(`/workspaces/${workspaceId}/ask`, { method: "POST", body: json({ question, allow_acquire: allowAcquire }) }),
+  askStream,
+
+  conversations: {
+    list: (workspaceId: string) => req<Conversation[]>(`/workspaces/${workspaceId}/conversations`),
+    get: (id: string) => req<Conversation>(`/conversations/${id}`),
+    rename: (id: string, title: string) => req<Conversation>(`/conversations/${id}`, { method: "PATCH", body: json({ title }) }),
+    remove: (id: string) => req<void>(`/conversations/${id}`, { method: "DELETE" }),
+  },
+
+  insights: {
+    trends: (workspaceId: string) => req<TrendRadar>(`/workspaces/${workspaceId}/trends`),
+    briefing: (workspaceId: string) => req<{ briefing: string }>(`/workspaces/${workspaceId}/trends/briefing`),
+    startReview: (workspaceId: string) => req<Job>(`/workspaces/${workspaceId}/review`, { method: "POST" }),
+    review: (workspaceId: string) =>
+      req<{ latest: Review | null; versions: { id: string; version: number; created_at: number; change: string }[] }>(`/workspaces/${workspaceId}/review`),
+    reviewVersion: (id: string) => req<Review>(`/reviews/${id}`),
+    explain: (pid: string, level: ExplainLevel, workspaceId?: string | null, refresh = false) =>
+      req<Explanation>(`/papers/${pid}/explain${qs({ level, workspace_id: workspaceId, refresh: refresh ? "true" : undefined })}`),
+    compare: (workspaceId: string, publicationIds: string[], aspects?: string[]) =>
+      req<Comparison>(`/workspaces/${workspaceId}/compare`, { method: "POST", body: json({ publication_ids: publicationIds, aspects }) }),
+  },
 
   jobs: {
     list: (workspaceId?: string) => req<Job[]>(`/jobs${qs({ workspace_id: workspaceId })}`),

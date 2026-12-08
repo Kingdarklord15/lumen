@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { DoiLink, Empty, ErrorBox, FulltextChip, NewBadge, PaperLink, Spinner } from "../components/common";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -73,6 +73,7 @@ export default function Library() {
                   <td><span className="chip">{p.oa_status}</span></td>
                   <td><FulltextChip state={p.fulltext_state} /></td>
                   <td style={{ whiteSpace: "nowrap" }}>
+                    <Link className="btn ghost" to={`/paper/${p.id}/explain?w=${id}`}>Explain</Link>
                     {p.fulltext_state !== "ingested" ? (
                       <button className="ghost" disabled={queued.has(p.id)} onClick={() => fetchOne(p.id)}>{queued.has(p.id) ? "Queued" : "Fetch full text"}</button>
                     ) : null}

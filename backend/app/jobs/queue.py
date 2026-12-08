@@ -64,10 +64,18 @@ def list_jobs(workspace_id: str | None = None, limit: int = 50) -> list[dict]:
         return rows(c, "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))
 
 
-def run_one() -> bool:
-    """Claim and run the oldest queued job. Returns False when the queue is empty."""
+# Network-bound jobs (downloads, harvests) run in their own lane so analysis jobs
+# such as a literature review don't wait behind dozens of PDF downloads.
+NETWORK_KINDS = ("harvest", "fetch_oa", "refresh", "ingest_upload")
+
+
+def run_one(lane: str | None = None) -> bool:
+    """Claim and run the oldest queued job (optionally only one lane's kinds). False when none is queued."""
+    marks = ",".join("?" * len(NETWORK_KINDS))
+    where = {"network": f" AND kind IN ({marks})", "analysis": f" AND kind NOT IN ({marks})"}.get(lane or "", "")
+    params = NETWORK_KINDS if lane in ("network", "analysis") else ()
     with get_conn() as c:
-        job = one(c, "SELECT * FROM jobs WHERE status='queued' ORDER BY created_at LIMIT 1")
+        job = one(c, f"SELECT * FROM jobs WHERE status='queued'{where} ORDER BY created_at LIMIT 1", params)
         if not job:
             return False
         claimed = c.execute("UPDATE jobs SET status='running', started_at=? WHERE id=? AND status='queued'",
@@ -101,19 +109,19 @@ def drain(max_jobs: int = 100) -> int:
 
 _wake = threading.Event()
 _stop = threading.Event()
-_thread: threading.Thread | None = None
+_threads: list[threading.Thread] = []
 
 
-def _loop() -> None:
+def _loop(lane: str) -> None:
     from .scheduler import due_refreshes
 
     last_sched = 0.0
     while not _stop.is_set():
         try:
-            if time.time() - last_sched > 300:
+            if lane == "network" and time.time() - last_sched > 300:
                 due_refreshes()
                 last_sched = time.time()
-            if not run_one():
+            if not run_one(lane):
                 _wake.wait(2.0)
                 _wake.clear()
         except Exception:
@@ -122,14 +130,16 @@ def _loop() -> None:
 
 
 def start_worker() -> None:
-    global _thread
-    if _thread and _thread.is_alive():
+    if any(t.is_alive() for t in _threads):
         return
     with get_conn() as c:  # jobs interrupted by a restart go back in the queue
         c.execute("UPDATE jobs SET status='queued' WHERE status='running'")
     _stop.clear()
-    _thread = threading.Thread(target=_loop, name="lumen-worker", daemon=True)
-    _thread.start()
+    _threads.clear()
+    for lane in ("network", "analysis"):
+        t = threading.Thread(target=_loop, args=(lane,), name=f"lumen-worker-{lane}", daemon=True)
+        t.start()
+        _threads.append(t)
 
 
 def stop_worker() -> None:

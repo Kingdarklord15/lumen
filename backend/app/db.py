@@ -118,6 +118,34 @@ CREATE TABLE IF NOT EXISTS members (
     PRIMARY KEY (lab_workspace_id, researcher_workspace_id)
 );
 
+CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    scope_json TEXT DEFAULT '[]',       -- publication ids the chat is limited to ([] = whole workspace)
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conv_ws ON conversations(workspace_id);
+
+CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,                 -- user | assistant
+    content TEXT NOT NULL,
+    payload_json TEXT DEFAULT '{}',     -- assistant: citations, faithfulness, trace, retrieval
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conversation_id, created_at);
+
+CREATE TABLE IF NOT EXISTS explanations (
+    publication_id TEXT NOT NULL,
+    level TEXT NOT NULL,
+    content_json TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    PRIMARY KEY (publication_id, level)
+);
+
 CREATE TABLE IF NOT EXISTS patents (
     id TEXT PRIMARY KEY,
     lens_id TEXT UNIQUE,
@@ -150,11 +178,25 @@ def _connect() -> sqlite3.Connection:
     return conn
 
 
+# Columns added after the first release; applied to existing databases on start-up
+MIGRATIONS = [
+    ("reviews", "data_json", "TEXT DEFAULT '{}'"),
+]
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    for table, column, decl in MIGRATIONS:
+        cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
 def init_db() -> None:
     key = str(settings.db_path)
     with _init_lock:
         conn = _connect()
         conn.executescript(SCHEMA)
+        _migrate(conn)
         conn.commit()
         conn.close()
         _initialized_for.add(key)

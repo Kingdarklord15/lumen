@@ -215,7 +215,7 @@ def workspace_stats(wid: str) -> dict:
         cites = c.execute(f"SELECT COALESCE(SUM(p.cited_by_count),0) {base}", (wid,)).fetchone()[0]
         by_year = [dict(r) for r in c.execute(f"SELECT p.year AS year, COUNT(*) AS n {base} AND p.year IS NOT NULL GROUP BY p.year ORDER BY p.year", (wid,))]
         states = {r[0]: r[1] for r in c.execute(f"SELECT p.fulltext_state, COUNT(*) {base} GROUP BY p.fulltext_state", (wid,))}
-        figures = c.execute(f"SELECT COUNT(*) FROM figures f JOIN workspace_publications wp ON wp.publication_id=f.publication_id WHERE wp.workspace_id=?", (wid,)).fetchone()[0]
-        chunks = c.execute(f"SELECT COUNT(*) FROM chunks ch JOIN workspace_publications wp ON wp.publication_id=ch.publication_id WHERE wp.workspace_id=?", (wid,)).fetchone()[0]
+        figures = c.execute("SELECT COUNT(*) FROM figures f JOIN workspace_publications wp ON wp.publication_id=f.publication_id WHERE wp.workspace_id=?", (wid,)).fetchone()[0]
+        chunks = c.execute("SELECT COUNT(*) FROM chunks ch JOIN workspace_publications wp ON wp.publication_id=ch.publication_id WHERE wp.workspace_id=?", (wid,)).fetchone()[0]
     return {"papers": total, "fulltext": fulltext, "open_access": oa, "citations": cites, "figures": figures,
             "chunks": chunks, "by_year": by_year, "fulltext_states": states}

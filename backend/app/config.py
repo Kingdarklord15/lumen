@@ -32,15 +32,25 @@ class Settings:
     app_name: str = "Lumen"
     data_dir: Path = field(default_factory=lambda: Path(_env("LUMEN_DATA_DIR", str(Path(__file__).resolve().parents[2] / "data"))))
     contact_email: str = field(default_factory=lambda: _env("LUMEN_CONTACT_EMAIL", ""))
-    # LLM: "anthropic", "openai" (any OpenAI-compatible endpoint) or "none" (extractive answers)
+    # LLM: "ollama" (local), "anthropic", "openai" (any OpenAI-compatible endpoint) or "none" (extractive answers)
     llm_provider: str = field(default_factory=lambda: _env("LUMEN_LLM_PROVIDER", "none"))
     llm_model: str = field(default_factory=lambda: _env("LUMEN_LLM_MODEL", ""))
     anthropic_api_key: str = field(default_factory=lambda: _env("ANTHROPIC_API_KEY", ""))
     openai_api_key: str = field(default_factory=lambda: _env("OPENAI_API_KEY", ""))
     openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
+    ollama_base_url: str = field(default_factory=lambda: _env("OLLAMA_BASE_URL", "http://localhost:11434"))
+    ollama_embed_model: str = field(default_factory=lambda: _env("LUMEN_OLLAMA_EMBED_MODEL", "nomic-embed-text"))
+    # Optional free key (https://openalex.org/settings/api-key): higher limits and cursor paging
+    openalex_api_key: str = field(default_factory=lambda: _env("OPENALEX_API_KEY", ""))
     semantic_scholar_api_key: str = field(default_factory=lambda: _env("SEMANTIC_SCHOLAR_API_KEY", ""))
-    # Embeddings: "minilm" (sentence-transformers) or "hashing" (no ML deps)
+    # Embeddings: auto | fastembed (bge-small, ONNX) | minilm (sentence-transformers) | ollama | hashing (no ML deps)
     embedder: str = field(default_factory=lambda: _env("LUMEN_EMBEDDER", "auto"))
+    fastembed_model: str = field(default_factory=lambda: _env("LUMEN_FASTEMBED_MODEL", "BAAI/bge-small-en-v1.5"))
+    # Reranker: auto | cross-encoder | lexical | none
+    reranker: str = field(default_factory=lambda: _env("LUMEN_RERANKER", "auto"))
+    rerank_model: str = field(default_factory=lambda: _env("LUMEN_RERANK_MODEL", "Xenova/ms-marco-MiniLM-L-6-v2"))
+    # Query rewriting / multi-query expansion with the LLM (on | off)
+    query_rewrite: bool = field(default_factory=lambda: _env("LUMEN_QUERY_REWRITE", "on") != "off")
     image_embedder: str = field(default_factory=lambda: _env("LUMEN_IMAGE_EMBEDDER", "auto"))
     max_pdf_mb: int = field(default_factory=lambda: int(_env("LUMEN_MAX_PDF_MB", "50")))
     acquire_max_papers: int = 3

@@ -86,7 +86,7 @@ export interface Chunk {
 export interface Job {
   id: string;
   workspace_id: string | null;
-  kind: "harvest" | "fetch_oa" | "ingest_upload" | "refresh" | "review";
+  kind: "harvest" | "fetch_oa" | "ingest_upload" | "refresh" | "review" | "reindex";
   params: Record<string, unknown>;
   status: "queued" | "running" | "done" | "failed";
   progress: number;
@@ -125,7 +125,7 @@ export interface SearchHit {
 }
 
 export interface AgentTraceStep {
-  step: "search" | "assess" | "discover" | "fetch" | "ingest" | "answer" | "evaluate" | "decompose" | "acquire";
+  step: "plan" | "search" | "assess" | "discover" | "fetch" | "ingest" | "answer" | "evaluate" | "decompose" | "acquire";
   detail: string;
   ms: number;
   [key: string]: unknown;
@@ -143,6 +143,8 @@ export interface Citation {
   is_fulltext: boolean;
   used: boolean;
   new: boolean;
+  score?: number;
+  rerank?: number | null;
 }
 
 export interface AskResponse {
@@ -152,6 +154,141 @@ export interface AskResponse {
   faithfulness: { score: number; supported: number; total: number; unsupported: string[]; insufficient: boolean; verdict: string };
   newly_ingested: string[];
   trace: AgentTraceStep[];
+  retrieval?: RetrievalInfo;
+  conversation_id?: string | null;
+  message_id?: string | null;
+}
+
+export interface QueryPlanInfo {
+  original: string;
+  standalone: string;
+  variants: string[];
+  hypothetical: string;
+  method: "llm" | "heuristic" | "none";
+}
+
+export interface RetrievalInfo {
+  plan: QueryPlanInfo;
+  embedder: string;
+  reranker: string;
+  llm: string;
+  scope: string[];
+}
+
+export interface Conversation {
+  id: string;
+  workspace_id: string;
+  title: string;
+  scope: string[];
+  created_at: number;
+  updated_at: number;
+  n_messages?: number;
+  messages?: ChatMessage[];
+}
+
+export interface ChatMessage {
+  id: string;
+  conversation_id: string;
+  role: "user" | "assistant";
+  content: string;
+  payload: Partial<Pick<AskResponse, "citations" | "faithfulness" | "newly_ingested" | "trace" | "retrieval">>;
+  created_at: number;
+}
+
+export type StreamEvent =
+  | { type: "start"; conversation_id: string | null; scope: string[] }
+  | ({ type: "trace" } & AgentTraceStep)
+  | { type: "citations"; citations: Citation[] }
+  | { type: "delta"; text: string }
+  | { type: "reset" }
+  | { type: "done"; result: AskResponse }
+  | { type: "error"; message: string };
+
+export interface TrendTerm {
+  term: string;
+  source: "topic" | "phrase";
+  recent: number;
+  prior: number;
+  share_recent: number;
+  share_prior: number;
+  growth: number;
+  momentum: number;
+  first_year: number;
+  total: number;
+  series: { year: number; count: number }[];
+  papers: { id: string; title: string; year: number; cited_by_count: number }[];
+}
+
+export interface TrendRadar {
+  enough_data: boolean;
+  papers: number;
+  message?: string;
+  windows?: { recent: [number, number]; prior: [number, number]; recent_papers: number; prior_papers: number };
+  volume?: { year: number; count: number }[];
+  rising?: TrendTerm[];
+  emerging?: TrendTerm[];
+  declining?: TrendTerm[];
+  steady?: TrendTerm[];
+  hot_papers?: { id: string; title: string; year: number; venue: string | null; cited_by_count: number; velocity: number; doi: string | null }[];
+  partial_year?: number;
+}
+
+export interface ReviewRef { n: number; id: string; authors: string; year: number | null; title: string; venue: string | null; doi: string | null }
+
+export interface ReviewData {
+  overview: string;
+  sections: { title: string; papers: number; years: [number, number] | null; key_papers: ReviewRef[]; terms: string[]; body: string }[];
+  gaps: { text: string; publication_id: string; title: string; year: number | null; page: number | null; strength: number; ref: number }[];
+  combinations: { a: string; b: string; together: number; expected: number; a_papers: number; b_papers: number }[];
+  thin: { theme: string; reason: string; papers: number }[];
+  opportunities: { question: string; why: string; type: string }[];
+  references: ReviewRef[];
+  llm: string;
+}
+
+export interface Review {
+  id: string;
+  workspace_id: string;
+  version: number;
+  content_md: string;
+  diff_from_prev: string;
+  created_at: number;
+  data: ReviewData;
+}
+
+export type ExplainLevel = "beginner" | "student" | "expert";
+
+export interface Explanation {
+  publication_id: string;
+  title: string;
+  year: number | null;
+  level: ExplainLevel;
+  source: string;
+  method: "llm" | "extractive";
+  model: string;
+  tldr: string;
+  summary: string;
+  analogy?: string;
+  key_ideas: string[];
+  method_text?: string;
+  findings: string[];
+  limitations: string[];
+  glossary: { term: string; definition: string }[];
+  questions: string[];
+  trail: { items: { step: number; publication_id: string | null; title: string; year: number | null; cited_by_count: number; doi: string | null; why: string }[]; note: string };
+  related: { publication_id: string; title: string; year: number | null; shared: number }[];
+  cached: boolean;
+  [key: string]: unknown;
+}
+
+export interface CompareCell { text: string; quote: string; page: number | null; section: string; is_fulltext: boolean }
+
+export interface Comparison {
+  papers: { id: string; title: string; year: number | null; venue: string | null; doi: string | null; fulltext: boolean; cited_by_count: number }[];
+  aspects: string[];
+  cells: Record<string, Record<string, CompareCell>>;
+  synthesis: string;
+  method: string;
 }
 
 export interface FigureHit {
@@ -205,7 +342,11 @@ export interface Profile {
 export interface Health {
   ok: boolean;
   llm: string;
+  llm_model?: string | null;
+  llm_configured?: string;
   embedder: string;
+  reranker?: string;
+  query_rewrite?: boolean;
   contact_email_set: boolean;
 }
 

@@ -4,10 +4,14 @@ from __future__ import annotations
 import re
 from typing import Any, Literal
 
+import json
+
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from ..agent.research_agent import ask
+from ..agent.research_agent import ask, ask_stream
+from ..rag import memory
 from ..config import settings
 from ..db import get_conn
 from ..ingest.pipeline import store_pdf
@@ -45,6 +49,14 @@ class WorkspacePatch(BaseModel):
 class AskIn(BaseModel):
     question: str = Field(min_length=2, max_length=2000)
     allow_acquire: bool = True
+    conversation_id: str | None = None
+    publication_ids: list[str] | None = None      # limit the answer to these papers
+    save: bool = False                            # store the turn in a conversation
+
+
+class ConversationIn(BaseModel):
+    title: str = Field(default="New chat", max_length=120)
+    publication_ids: list[str] = []
 
 
 class SourceIn(BaseModel):
@@ -185,7 +197,67 @@ def search(wid: str, q: str, k: int = 10):
 @router.post("/workspaces/{wid}/ask")
 def ask_workspace(wid: str, body: AskIn):
     _ws_or_404(wid)
-    return ask(wid, body.question, allow_acquire=body.allow_acquire)
+    try:
+        return ask(wid, body.question, allow_acquire=body.allow_acquire, conversation_id=body.conversation_id,
+                   publication_ids=body.publication_ids, save=body.save)
+    except memory.NotFound:
+        raise HTTPException(404, "conversation not found")
+
+
+@router.post("/workspaces/{wid}/ask/stream")
+def ask_workspace_stream(wid: str, body: AskIn):
+    """Server-sent events: start, trace, citations, delta (answer text), reset, done, error.
+    Streamed turns are saved to a conversation (a new one when no conversation_id is given)."""
+    _ws_or_404(wid)
+    if body.conversation_id:
+        try:
+            memory.get(body.conversation_id)
+        except memory.NotFound:
+            raise HTTPException(404, "conversation not found")
+
+    def events():
+        try:
+            for ev in ask_stream(wid, body.question, allow_acquire=body.allow_acquire,
+                                 conversation_id=body.conversation_id, publication_ids=body.publication_ids, save=True):
+                yield f"data: {json.dumps(ev, default=str)}\n\n"
+        except Exception as e:  # surface failures to the UI instead of a silent cut-off
+            yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.get("/workspaces/{wid}/conversations")
+def list_conversations(wid: str):
+    _ws_or_404(wid)
+    return memory.list_for(wid)
+
+
+@router.post("/workspaces/{wid}/conversations", status_code=201)
+def create_conversation(wid: str, body: ConversationIn):
+    _ws_or_404(wid)
+    return memory.create(wid, body.title, body.publication_ids)
+
+
+@router.get("/conversations/{cid}")
+def get_conversation(cid: str):
+    try:
+        return {**memory.get(cid), "messages": memory.messages(cid)}
+    except memory.NotFound:
+        raise HTTPException(404, "conversation not found")
+
+
+@router.patch("/conversations/{cid}")
+def rename_conversation(cid: str, body: ConversationIn):
+    try:
+        return memory.rename(cid, body.title)
+    except memory.NotFound:
+        raise HTTPException(404, "conversation not found")
+
+
+@router.delete("/conversations/{cid}", status_code=204)
+def delete_conversation(cid: str):
+    memory.delete(cid)
 
 
 @router.post("/workspaces/{wid}/members", status_code=201)

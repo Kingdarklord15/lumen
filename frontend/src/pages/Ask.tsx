@@ -1,111 +1,59 @@
-import { Fragment, useState } from "react";
-import { useParams } from "react-router-dom";
-import { DoiLink, ErrorBox, NewBadge, PaperLink, Spinner } from "../components/common";
-import { AgentTrace } from "../components/modules";
+import { useParams, useSearchParams } from "react-router-dom";
+import { Chat } from "../components/Chat";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
-import type { AskResponse } from "../types";
 
-function AnswerText({ text, onCite }: { text: string; onCite: (tag: string) => void }) {
-  const parts = text.split(/(\[E\d+(?:\s*,\s*E\d+)*\])/g);
-  return (
-    <div className="answer">
-      {parts.map((p, i) => {
-        const tags = p.match(/E\d+/g);
-        if (/^\[E\d+/.test(p) && tags) {
-          return <Fragment key={i}>{tags.map((t) => <span key={t} className="cite" onClick={() => onCite(t)}>{t.slice(1)}</span>)}</Fragment>;
-        }
-        return <Fragment key={i}>{p}</Fragment>;
-      })}
-    </div>
-  );
+function ago(ts: number): string {
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return new Date(ts * 1000).toLocaleDateString();
 }
 
 export default function Ask() {
   const { id = "" } = useParams();
   const { active } = useWorkspace();
-  const [q, setQ] = useState("");
-  const [acquire, setAcquire] = useState(true);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<AskResponse[]>([]);
-  const [focus, setFocus] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const cid = params.get("c");
+  const convs = useAsync(() => api.conversations.list(id), [id, cid]);
 
-  const submit = async (e: { preventDefault(): void }) => {
-    e.preventDefault();
-    if (!q.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.ask(id, q.trim(), acquire);
-      setHistory((h) => [r, ...h]);
-      setQ("");
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
+  const open = (c: string | null) => setParams(c ? { c } : {}, { replace: false });
+  const remove = async (c: string) => {
+    await api.conversations.remove(c);
+    if (c === cid) open(null);
+    convs.reload();
   };
 
   return (
-    <div className="stack" style={{ gap: 18 }}>
-      <div>
-        <h1>Ask {active?.name ?? "this workspace"}</h1>
-        <span className="subtle">Answers come only from the workspace's papers, with page citations. If the library lacks evidence, Lumen finds and reads new open-access papers first.</span>
+    <div className="grid" style={{ gridTemplateColumns: "220px minmax(0, 1fr)", alignItems: "start", gap: 20 }}>
+      <div className="stack" style={{ gap: 6, position: "sticky", top: 20 }}>
+        <button className="primary" onClick={() => open(null)}>+ New chat</button>
+        <div className="nav-group" style={{ paddingLeft: 2 }}>Conversations</div>
+        {(convs.data ?? []).length === 0 ? <span className="small faint">Your chats are saved here.</span> : null}
+        {(convs.data ?? []).map((c) => (
+          <div key={c.id} className={`conv ${c.id === cid ? "on" : ""}`} onClick={() => open(c.id)} title={c.title}>
+            <div className="conv-title">{c.title}</div>
+            <div className="row small faint" style={{ gap: 6 }}>
+              <span>{ago(c.updated_at)}</span>
+              {c.scope?.length ? <span className="chip">{c.scope.length} papers</span> : null}
+              <span className="spacer" />
+              <button className="ghost small" onClick={(e) => { e.stopPropagation(); remove(c.id); }} title="Delete chat">✕</button>
+            </div>
+          </div>
+        ))}
       </div>
-      <form className="card stack" onSubmit={submit}>
-        <textarea value={q} onChange={(e) => setQ(e.target.value)} placeholder="Ask a research question…" rows={3}
-          onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit(e); }} />
-        <div className="row">
-          <label className="row small subtle" style={{ gap: 6, cursor: "pointer" }}>
-            <input type="checkbox" checked={acquire} onChange={(e) => setAcquire(e.target.checked)} style={{ width: "auto" }} />
-            Let Lumen fetch new open-access papers when evidence is weak
-          </label>
-          <span className="spacer" />
-          <button className="primary" type="submit" disabled={busy}>{busy ? <Spinner /> : null} Ask</button>
+      <div className="stack" style={{ gap: 18 }}>
+        <div>
+          <h1>Ask {active?.name ?? "this workspace"}</h1>
+          <span className="subtle">
+            Answers come only from the workspace's papers, with page citations. Each question is rewritten and expanded,
+            searched by meaning and keywords, reranked, then answered. Follow-ups remember the conversation.
+          </span>
         </div>
-        {busy && acquire ? <span className="small faint">Searching… an acquire round can take a minute while papers download.</span> : null}
-      </form>
-      <ErrorBox error={error} />
-
-      {history.map((r, idx) => (
-        <div key={idx} className="grid" style={{ gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)" }}>
-          <div className="card stack">
-            <div className="subtle small">{r.question}</div>
-            <AnswerText text={r.answer} onCite={(t) => setFocus(`${idx}-${t}`)} />
-            <div className="row small">
-              <span className={`chip ${r.faithfulness.verdict === "ok" ? "good" : r.faithfulness.insufficient ? "" : "warn"}`}>
-                {r.faithfulness.insufficient ? "Insufficient evidence" : `Faithfulness ${(r.faithfulness.score * 100).toFixed(0)}%`}
-              </span>
-              {r.newly_ingested.length ? <span className="chip accent">{r.newly_ingested.length} paper(s) newly ingested</span> : null}
-            </div>
-            {r.faithfulness.unsupported.length ? (
-              <details className="small"><summary className="subtle" style={{ cursor: "pointer" }}>Sentences not backed by the cited passages</summary>
-                <ul>{r.faithfulness.unsupported.map((s, i) => <li key={i}>{s}</li>)}</ul></details>
-            ) : null}
-            <div className="divider" />
-            <h3>Sources</h3>
-            <div className="stack" style={{ gap: 10 }}>
-              {r.citations.filter((c) => c.used || r.citations.every((x) => !x.used)).map((c) => (
-                <div key={c.tag} className="stack" style={{ gap: 4, outline: focus === `${idx}-${c.tag}` ? "2px solid var(--accent-soft)" : "none", borderRadius: 6 }}>
-                  <div className="row small" style={{ gap: 6 }}>
-                    <span className="cite">{c.tag.slice(1)}</span>
-                    <PaperLink id={c.publication_id} title={c.title} page={c.page} />
-                    {c.new ? <NewBadge /> : null}
-                    <span className="faint">{c.year ?? ""} · {c.page ? `p. ${c.page}` : "abstract"}</span>
-                    <DoiLink doi={c.doi} />
-                  </div>
-                  <div className="quote">{c.quote}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="card">
-            <h3>Agent trace</h3>
-            <AgentTrace steps={r.trace} />
-          </div>
-        </div>
-      ))}
+        <Chat key={id} workspaceId={id} conversationId={cid} onConversation={(c) => { open(c); }} />
+      </div>
     </div>
   );
 }

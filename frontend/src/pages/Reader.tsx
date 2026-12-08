@@ -34,6 +34,7 @@ export default function Reader() {
           <DoiLink doi={p.doi} />
           <FulltextChip state={p.fulltext_state} />
           {p.fulltext_state === "ingested" ? <a className="link" href={api.papers.pdfUrl(p.id)} target="_blank" rel="noreferrer">Open PDF</a> : null}
+          <Link className="btn primary" to={`/paper/${p.id}/explain`}>Explain this paper</Link>
           {p.workspaces.map((w) => <Link key={w.id} className="chip" to={`/w/${w.id}/library`}>{w.name}</Link>)}
         </div>
       </div>

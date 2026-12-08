@@ -53,11 +53,24 @@ export default function Home() {
 
       {health.data && (health.data.llm === "none" || !health.data.contact_email_set) ? (
         <div className="notice" style={{ marginBottom: 18 }}>
-          {health.data.llm === "none" ? "No LLM configured: answers are extractive quotes. Set LUMEN_LLM_PROVIDER and an API key in backend/.env for written answers. " : ""}
+          {health.data.llm === "none"
+            ? health.data.llm_configured === "ollama"
+              ? "Ollama isn't reachable: start the Ollama app for written answers (until then answers are extractive quotes). "
+              : "No LLM configured: answers are extractive quotes. Set LUMEN_LLM_PROVIDER=ollama (or an API key) in backend/.env for written answers. "
+            : ""}
           {!health.data.contact_email_set ? "Set LUMEN_CONTACT_EMAIL so OpenAlex and Unpaywall serve you politely (Unpaywall needs it)." : ""}
         </div>
       ) : null}
-      {health.error ? <div className="error" style={{ marginBottom: 18 }}>Backend not reachable: start it with <code>uvicorn app.main:app --port 8000</code></div> : null}
+      {health.error ? <div className="error" style={{ marginBottom: 18 }}>Backend not reachable: start Lumen with <code>run_lumen.bat</code> (backend on port 8765)</div> : null}
+      {health.data ? (
+        <div className="row small faint" style={{ marginBottom: 18, gap: 6 }}>
+          <span>RAG stack:</span>
+          <span className="chip" title="Answer model">{health.data.llm === "none" ? "no LLM" : health.data.llm_model ?? health.data.llm}</span>
+          <span className="chip" title="Embeddings">{health.data.embedder}</span>
+          <span className="chip" title="Reranker">rerank: {health.data.reranker}</span>
+          {health.data.query_rewrite ? <span className="chip" title="Query rewriting, multi-query and HyDE">query rewriting</span> : null}
+        </div>
+      ) : null}
 
       <div className="row" style={{ marginBottom: 10 }}>
         <h2 style={{ margin: 0 }}>Recent workspaces</h2>

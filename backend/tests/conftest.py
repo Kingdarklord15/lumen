@@ -18,6 +18,7 @@ from app import http  # noqa: E402
 from app.config import reset_settings  # noqa: E402
 from app.figures.clip_embedder import FingerprintEmbedder, set_image_embedder  # noqa: E402
 from app.search.embedder import HashingEmbedder, set_embedder  # noqa: E402
+from app.search.rerank import LexicalReranker, set_reranker  # noqa: E402
 from pdfgen import make_pdf  # noqa: E402
 
 
@@ -59,8 +60,10 @@ class FakeWeb:
 @pytest.fixture(autouse=True)
 def lumen_env(tmp_path, monkeypatch):
     reset_settings(data_dir=tmp_path / "data", llm_provider="none", contact_email="test@example.org",
-                   embedder="hashing", image_embedder="fingerprint", start_worker=False)
+                   embedder="hashing", image_embedder="fingerprint", start_worker=False,
+                   reranker="lexical")
     set_embedder(HashingEmbedder())
+    set_reranker(LexicalReranker())
     set_image_embedder(FingerprintEmbedder())
     web = FakeWeb()
     monkeypatch.setattr(http, "transport", web)

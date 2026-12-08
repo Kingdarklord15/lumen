@@ -11,7 +11,7 @@ import numpy as np
 from ..config import settings
 from ..db import get_conn, rows
 from ..search.bm25 import BM25
-from ..search.embedder import get_embedder
+from ..search.embedder import embed_query, get_embedder
 from ..search.hybrid import rrf
 from .clip_embedder import get_image_embedder
 
@@ -123,7 +123,7 @@ def search_text(query: str, k: int = 24, workspace_id: str | None = None) -> lis
     rankings = []
     bm = BM25().build(ids, [f"{meta.get(i, {}).get('label', '')} {meta.get(i, {}).get('caption', '')}" for i in ids])
     rankings.append([u for u, _ in bm.search(query, k=100)])
-    qv = get_embedder().embed([query])[0]
+    qv = embed_query(query)
     cap_sims = idx["cap"] @ qv
     rankings.append([ids[i] for i in np.argsort(-cap_sims)[:100]])
     ie = get_image_embedder()

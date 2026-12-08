@@ -86,3 +86,24 @@ def refresh_job(ctx: JobContext) -> dict:
     with get_conn() as c:
         c.execute("UPDATE workspaces SET last_refreshed_at=? WHERE id=?", (now(), wid))
     return {**result, "new_publication_ids": new}
+
+
+@handler("review")
+def review_job(ctx: JobContext) -> dict:
+    """Write (or rewrite) the workspace's literature review with its gap analysis."""
+    from ..insights import review
+
+    rv = review.build(ctx.workspace_id, progress=ctx.progress)
+    return {"review_id": rv["id"], "version": rv["version"]}
+
+
+@handler("reindex")
+def reindex_job(ctx: JobContext) -> dict:
+    """Index papers whose full text was ingested but never indexed (e.g. the app was closed mid-download)."""
+    from ..search.index import append_publications
+
+    pids = ctx.params.get("publication_ids") or []
+    for i in range(0, len(pids), 10):
+        append_publications(ctx.workspace_id, pids[i:i + 10])
+        ctx.progress(min(1.0, (i + 10) / max(1, len(pids))), f"Indexed {min(i + 10, len(pids))}/{len(pids)} papers")
+    return {"indexed": len(pids)}

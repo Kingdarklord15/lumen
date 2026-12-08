@@ -20,18 +20,36 @@ _cache: dict[str, tuple[float, "WorkspaceIndex"]] = {}
 _guard = threading.Lock()
 
 
+_held = threading.local()
+
+
 @contextmanager
 def ws_lock(wid: str):
+    """Re-entrant per workspace: a thread that already holds the lock (e.g. append → rebuild)
+    must not take the file lock a second time, or it would wait on itself."""
     with _guard:
         lk = _locks.setdefault(wid, threading.RLock())
+    depth: dict[str, int] = getattr(_held, "depth", None) or {}
+    _held.depth = depth
     with lk:
+        if depth.get(wid):
+            depth[wid] += 1
+            try:
+                yield
+            finally:
+                depth[wid] -= 1
+            return
+        depth[wid] = 1
         try:
-            from filelock import FileLock  # type: ignore
-
+            try:
+                from filelock import FileLock  # type: ignore
+            except ImportError:
+                yield
+                return
             with FileLock(str(settings.workspace_dir(wid) / ".index.lock"), timeout=120):
                 yield
-        except ImportError:
-            yield
+        finally:
+            depth[wid] = 0
 
 
 def _paths(wid: str) -> tuple[Path, Path]:
@@ -61,6 +79,7 @@ def workspace_units(wid: str, only_pids: list[str] | None = None) -> list[tuple[
 class WorkspaceIndex:
     def __init__(self, ids: list[str], vectors: np.ndarray, bm25: BM25, embedder: str):
         self.ids, self.vectors, self.bm25, self.embedder = ids, vectors, bm25, embedder
+        self.idset = set(ids)
 
     def dense_search(self, qv: np.ndarray, k: int = 50) -> list[tuple[str, float]]:
         if not self.ids:
@@ -134,8 +153,49 @@ def load(wid: str, use_cache: bool = True) -> WorkspaceIndex | None:
     return idx
 
 
+def stale_publications(wid: str, idx: WorkspaceIndex) -> list[str]:
+    """Papers whose index entries are out of date: full text ingested but only the abstract indexed
+    (e.g. the app was closed mid-download), or papers that are not indexed at all."""
+    with get_conn() as c:
+        pubs = c.execute("""SELECT p.id, p.fulltext_state, p.title FROM workspace_publications wp JOIN publications p
+                            ON p.id=wp.publication_id WHERE wp.workspace_id=?""", (wid,)).fetchall()
+        ingested = [p[0] for p in pubs if p[1] == "ingested"]
+        has_chunks: set[str] = set()
+        for i in range(0, len(ingested), 400):
+            batch = ingested[i:i + 400]
+            has_chunks |= {r[0] for r in c.execute(
+                f"SELECT DISTINCT publication_id FROM chunks WHERE publication_id IN ({','.join('?' * len(batch))})", batch)}
+    stale = []
+    for pid, state, title in pubs:
+        if state == "ingested":
+            if pid in has_chunks and f"abs:{pid}" in idx.idset:
+                stale.append(pid)
+        elif title and f"abs:{pid}" not in idx.idset:
+            stale.append(pid)
+    return stale
+
+
 def get_or_build(wid: str) -> WorkspaceIndex:
     idx = load(wid)
     if idx is None or idx.embedder != get_embedder().name:
-        idx = rebuild(wid)
+        return rebuild(wid)
+    stale = stale_publications(wid, idx)
+    if stale and len(stale) <= SYNC_REPAIR_MAX:
+        append_publications(wid, stale)
+        idx = load(wid, use_cache=False) or idx
+    elif stale:
+        _queue_repair(wid, stale)          # large catch-up: search the current index meanwhile
     return idx
+
+
+SYNC_REPAIR_MAX = 10
+
+
+def _queue_repair(wid: str, stale: list[str]) -> None:
+    from ..jobs.queue import enqueue
+
+    with get_conn() as c:
+        busy = c.execute("SELECT 1 FROM jobs WHERE workspace_id=? AND kind='reindex' AND status IN ('queued','running')",
+                         (wid,)).fetchone()
+    if not busy:
+        enqueue("reindex", wid, publication_ids=stale)

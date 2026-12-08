@@ -1,5 +1,9 @@
-"""Text embeddings. MiniLM (sentence-transformers, 384-dim) when installed,
-otherwise a dependency-free hashing embedder so Lumen still runs and tests stay fast."""
+"""Text embeddings, best available first:
+fastembed (BGE-small via ONNX, no PyTorch) → MiniLM (sentence-transformers) → an Ollama
+embedding model → a dependency-free hashing embedder so Lumen still runs and tests stay fast.
+
+Retrieval models embed queries and documents differently, so every embedder has
+`embed` (documents) and `embed_query`."""
 from __future__ import annotations
 
 import hashlib
@@ -31,6 +35,15 @@ class Embedder(Protocol):
 
     def embed(self, texts: Sequence[str]) -> np.ndarray: ...
 
+    def embed_query(self, text: str) -> np.ndarray: ...
+
+
+def _norm(m: np.ndarray) -> np.ndarray:
+    m = np.asarray(m, dtype=np.float32)
+    n = np.linalg.norm(m, axis=-1, keepdims=True)
+    n[n == 0] = 1
+    return m / n
+
 
 class HashingEmbedder:
     """Feature-hashed unigrams + bigrams + char trigrams, L2-normalised."""
@@ -56,6 +69,61 @@ class HashingEmbedder:
             return np.zeros((0, self.dim), dtype=np.float32)
         return np.vstack([self._vec(t) for t in texts])
 
+    def embed_query(self, text: str) -> np.ndarray:
+        return self._vec(text)
+
+
+class FastEmbedEmbedder:
+    """BAAI/bge-small-en-v1.5 (384-dim) through fastembed's ONNX runtime."""
+
+    def __init__(self, model: str | None = None) -> None:
+        from fastembed import TextEmbedding  # type: ignore
+
+        self.model_id = model or settings.fastembed_model
+        self.model = TextEmbedding(self.model_id)
+        self.name = f"fastembed:{self.model_id}"
+        self.dim = len(next(iter(self.model.embed(["probe"]))))
+
+    def embed(self, texts: Sequence[str]) -> np.ndarray:
+        if not len(texts):
+            return np.zeros((0, self.dim), dtype=np.float32)
+        return _norm(np.vstack(list(self.model.embed(list(texts), batch_size=32))))
+
+    def embed_query(self, text: str) -> np.ndarray:
+        return _norm(np.vstack(list(self.model.query_embed([text]))))[0]
+
+
+class OllamaEmbedder:
+    """An Ollama embedding model (default nomic-embed-text: `ollama pull nomic-embed-text`)."""
+
+    def __init__(self, model: str | None = None) -> None:
+        from .. import http
+
+        self.http = http
+        self.model_id = model or settings.ollama_embed_model
+        self.url = f"{settings.ollama_base_url.rstrip('/')}/api/embed"
+        self.name = f"ollama:{self.model_id}"
+        self.nomic = "nomic" in self.model_id
+        self.dim = self._call(["probe"]).shape[1]
+
+    def _call(self, texts: list[str]) -> np.ndarray:
+        out = []
+        for i in range(0, len(texts), 32):
+            resp = self.http.request("POST", self.url, json={"model": self.model_id, "input": texts[i:i + 32]},
+                                     retries=2, timeout=120)
+            if resp.status_code >= 400:
+                raise RuntimeError(f"ollama embed error {resp.status_code}")
+            out.append(np.asarray(resp.json()["embeddings"], dtype=np.float32))
+        return _norm(np.vstack(out))
+
+    def embed(self, texts: Sequence[str]) -> np.ndarray:
+        if not len(texts):
+            return np.zeros((0, self.dim), dtype=np.float32)
+        return self._call([f"search_document: {t}" if self.nomic else t for t in texts])
+
+    def embed_query(self, text: str) -> np.ndarray:
+        return self._call([f"search_query: {text}" if self.nomic else text])[0]
+
 
 class MiniLMEmbedder:
     name = "minilm"
@@ -71,9 +139,16 @@ class MiniLMEmbedder:
             return np.zeros((0, self.dim), dtype=np.float32)
         return np.asarray(self.model.encode(list(texts), batch_size=32, normalize_embeddings=True), dtype=np.float32)
 
+    def embed_query(self, text: str) -> np.ndarray:
+        return self.embed([text])[0]
+
 
 _embedder: Embedder | None = None
 _lock = threading.Lock()
+
+
+_FACTORIES = {"fastembed": FastEmbedEmbedder, "minilm": MiniLMEmbedder, "ollama": OllamaEmbedder,
+              "hashing": HashingEmbedder}
 
 
 def get_embedder() -> Embedder:
@@ -81,16 +156,24 @@ def get_embedder() -> Embedder:
     with _lock:
         if _embedder is None:
             choice = settings.embedder
-            if choice in ("minilm", "auto"):
-                try:
-                    _embedder = MiniLMEmbedder()
-                except Exception:
-                    if choice == "minilm":
-                        raise
-                    _embedder = HashingEmbedder()
+            if choice in _FACTORIES:
+                _embedder = _FACTORIES[choice]()        # explicit choice: fail loudly
             else:
-                _embedder = HashingEmbedder()
+                for name in ("fastembed", "minilm", "ollama"):
+                    try:
+                        _embedder = _FACTORIES[name]()
+                        break
+                    except Exception:
+                        continue
+                else:
+                    _embedder = HashingEmbedder()
         return _embedder
+
+
+def embed_query(text: str) -> np.ndarray:
+    e = get_embedder()
+    fn = getattr(e, "embed_query", None)
+    return fn(text) if fn else e.embed([text])[0]
 
 
 def set_embedder(e: Embedder | None) -> None:

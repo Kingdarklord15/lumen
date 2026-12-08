@@ -152,6 +152,47 @@ pre.log { background: #f6f6f4; border: 1px solid var(--border); border-radius: 6
 .wizard-steps span { font-size: 12px; padding: 3px 10px; border-radius: 99px; background: #f0f0ee; color: var(--muted); }
 .wizard-steps span.on { background: var(--accent-soft); color: var(--accent); font-weight: 500; }
 
+/* chat */
+.bubble.user { align-self: flex-end; max-width: 80%; background: var(--accent); color: white; padding: 9px 14px; border-radius: 14px 14px 4px 14px; line-height: 1.5; white-space: pre-wrap; }
+.caret { display: inline-block; width: 8px; height: 16px; background: var(--accent); opacity: 0.6; animation: blink 1s steps(2) infinite; vertical-align: text-bottom; }
+@keyframes blink { 50% { opacity: 0; } }
+.composer { position: sticky; bottom: 12px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08); }
+.composer textarea { min-height: 54px; }
+.conv { padding: 7px 9px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
+.conv:hover { background: #efefed; }
+.conv.on { background: var(--panel); border-color: var(--border); box-shadow: var(--shadow); }
+.conv-title { font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button.small { padding: 0 6px; font-size: 11px; }
+
+/* review */
+.review h2 { margin-top: 10px; }
+.review p { margin: 0 0 10px; line-height: 1.7; font-size: 14.5px; }
+.review ul { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; }
+.refs { padding-left: 26px; font-size: 13px; line-height: 1.6; }
+.refs li { margin-bottom: 4px; scroll-margin-top: 20px; }
+.refs li:target { background: #fff7d6; border-radius: 4px; }
+.card.gap { padding: 10px 12px; }
+.toc a { padding: 2px 0; }
+a.cite { text-decoration: none; }
+
+/* explainer */
+.tldr { display: flex; gap: 10px; align-items: baseline; border-left: 3px solid var(--accent); }
+.glossary { display: grid; grid-template-columns: 1fr; gap: 8px; margin: 0; }
+.glossary div { display: grid; grid-template-columns: 170px 1fr; gap: 12px; }
+.glossary dt { font-weight: 600; }
+.glossary dd { margin: 0; color: #3c3c38; }
+.trail { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; }
+
+/* compare */
+.pick-list { display: flex; flex-direction: column; max-height: 340px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+.pick { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 13px; }
+.pick:last-child { border-bottom: none; }
+.pick:hover { background: #fafaf8; }
+.pick.on { background: var(--accent-soft); }
+table.compare th { vertical-align: top; }
+table.compare tbody th { color: var(--text); font-weight: 600; font-size: 13px; background: #fafaf8; }
+table.compare td { font-size: 13px; line-height: 1.5; min-width: 180px; }
+
 @media (max-width: 900px) {
   .app { grid-template-columns: 1fr; }
   .sidebar { position: static; height: auto; }

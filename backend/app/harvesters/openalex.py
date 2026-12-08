@@ -16,6 +16,8 @@ def _params(extra: dict) -> dict:
     p = dict(extra)
     if settings.contact_email:
         p["mailto"] = settings.contact_email
+    if settings.openalex_api_key:
+        p["api_key"] = settings.openalex_api_key
     return p
 
 
@@ -85,6 +87,24 @@ def search_authors(name: str, per_page: int = 10) -> list[dict[str, Any]]:
 
 
 def _paginate(path: str, params: dict, limit: int) -> Iterable[dict]:
+    """Cursor paging needs a (free) OpenAlex API key; without one, page=N reaches the first 10,000 results."""
+    from ..config import settings
+
+    if not settings.openalex_api_key:
+        per = min(200, limit)
+        fetched, page = 0, 1
+        while fetched < limit and page * per <= 10_000:
+            data = http.get_json(f"{BASE}/{path}", params=_params({**params, "per-page": per, "page": page})) or {}
+            results = data.get("results", [])
+            for r in results:
+                yield r
+                fetched += 1
+                if fetched >= limit:
+                    return
+            if len(results) < per:
+                return
+            page += 1
+        return
     cursor = "*"
     fetched = 0
     while cursor and fetched < limit:

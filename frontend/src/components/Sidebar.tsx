@@ -48,12 +48,12 @@ export function Sidebar() {
           <Item to={base} label="Overview" end />
           {active?.type === "researcher" ? <Item to={`${base}/profile`} label="Researcher profile" /> : null}
           <Item to={`${base}/library`} label="Library" />
-          <Item to={`${base}/ask`} label="Ask" />
+          <Item to={`${base}/ask`} label="Ask (chat)" />
           <Item to={`${base}/sources`} label="Sources & Jobs" />
-          <div className="nav-group">Coming next</div>
-          <Item to={`${base}/review`} label="Lit Review" disabled />
-          <Item to={`${base}/compare`} label="Compare" disabled />
-          <Item to={`${base}/insights`} label="Insights" disabled />
+          <div className="nav-group">Insights</div>
+          <Item to={`${base}/trends`} label="Trend Radar" />
+          <Item to={`${base}/review`} label="Lit Review & Gaps" />
+          <Item to={`${base}/compare`} label="Compare & Chat" />
         </>
       ) : (
         <span className="small faint" style={{ padding: "4px 8px" }}>Pick or create a workspace to see its pages.</span>

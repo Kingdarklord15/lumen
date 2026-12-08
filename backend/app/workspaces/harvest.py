@@ -63,8 +63,12 @@ def topic_query(ws: dict) -> str:
     return seed.get("query") or " ".join(seed.get("topics") or []) or ws["name"]
 
 
-def harvest_topic(wid: str, ws: dict, rules: VerificationRules, progress: Progress = _noop, limit: int = 150) -> dict:
-    from ..search.embedder import cosine, get_embedder
+# Similarity floors differ by embedding model: BGE/nomic cosines run much higher than MiniLM/hashing ones
+SIM_FLOOR = {"fastembed": 0.63, "ollama": 0.5}
+
+
+def harvest_topic(wid: str, ws: dict, rules: VerificationRules, progress: Progress = _noop, limit: int = 300) -> dict:
+    from ..search.embedder import cosine, embed_query, get_embedder
 
     query = topic_query(ws)
     seed = ws.get("seed") or {}
@@ -78,7 +82,8 @@ def harvest_topic(wid: str, ws: dict, rules: VerificationRules, progress: Progre
     candidates = _dedupe(works)
     progress(0.6, f"Scoring {len(candidates)} candidates")
     emb = get_embedder()
-    qv = emb.embed([query])[0]
+    qv = embed_query(query)
+    min_sim = max(rules.min_similarity, SIM_FLOOR.get(emb.name.split(":")[0], 0.0))
     texts = [f"{w.get('title', '')}. {w.get('abstract', '')}" for w in candidates]
     vecs = emb.embed(texts) if texts else []
     terms = [t.lower() for t in (seed.get("topics") or []) + rules.domain_topics]
@@ -91,7 +96,7 @@ def harvest_topic(wid: str, ws: dict, rules: VerificationRules, progress: Progre
             continue
         keyword = any(t in low for t in terms) if terms else False
         score = round(min(1.0, sim + (0.15 if keyword else 0.0)), 3)
-        if score < rules.min_similarity:
+        if score < min_sim:
             continue
         accepted += 1
         pid = service.upsert_publication(w)
