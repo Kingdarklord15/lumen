@@ -27,7 +27,7 @@ LIMIT_CUE = re.compile(r"\b(limitations?|limited (to|by)|future work|remains? (u
                        r"does not|cannot|fails? to|struggles? (to|with)|restricted to|caveat)\b", re.I)
 REF_LIKE = re.compile(r"(\b(19|20)\d{2}\b.{0,40}\b\d{1,5}\s?[\u2013-]\s?\d{1,5}\b)|(\[\d+\]\s+[A-Z][a-z]+\s+[A-Z]{1,2}\b)|"
                       r"(\b[A-Z][a-z]+\s+[A-Z]{1,2},\s+[A-Z][a-z]+\s+[A-Z]{1,2}\b)|\b(arxiv|doi|proceedings|preprint)\b", re.I)
-EXPLAIN_VERSION = 2          # bump when the explanation format or logic changes, so cached copies are redone
+EXPLAIN_VERSION = 4          # bump when the explanation format or logic changes, so cached copies are redone
 CITE_NUM = re.compile(r"\s*\[\d+(?:[,\s\u2013-]+\d+)*\]")
 DEFINE_CUE = r"\b{term}\b[^.]{{0,40}}\b(is|are|refers to|denotes|means|is defined as)\b"
 
@@ -103,15 +103,18 @@ def _extractive(paper: dict, by_sec: dict[str, list[dict]]) -> dict:
     findings = [s for s in abstract if RESULT_CUE.search(s)]
     findings += [s for s in concl if RESULT_CUE.search(s) and s not in findings]
     findings = findings[:5]
-    limits = [s for s in concl + abstract if LIMIT_CUE.search(s)][:3]
-    methods = clean([s for sec in ("methods", "method", "methodology", "materials and methods") for ch in by_sec.get(sec, [])
-                     for s in T.sentences(ch["text"])])[:2]
+    limits = [s for s in concl + abstract if LIMIT_CUE.search(s) and s not in findings][:3]
+    method_cue = re.compile(r"\b(we|our)\b.*\b(propose|use|used|train|trained|collect|design|conduct|build|built|evaluate|"
+                            r"develop|introduce|present|apply|compare|measure|survey|review|categori[sz]e)", re.I)
+    pool = clean([s for sec in ("methods", "method", "methodology", "materials and methods", "introduction")
+                  for ch in by_sec.get(sec, []) for s in T.sentences(ch["text"])]) + abstract
+    methods = list(dict.fromkeys(s for s in pool if s[:1].isupper() and method_cue.search(s)))[:2]
     return {
         "tldr": abstract[0] if abstract else paper["title"],
         "summary": " ".join(abstract[:4]) or "No abstract or full text is available for this paper yet.",
         "key_ideas": abstract[1:4],
         "method": " ".join(methods),
-        "findings": findings or abstract[-2:],      # surveys and position papers rarely state numeric results
+        "findings": findings or [x for x in abstract[-2:] if x not in methods],  # surveys rarely state numeric results
         "limitations": limits,
         "questions": [],
         "analogy": "",
