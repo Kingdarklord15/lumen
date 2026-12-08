@@ -21,6 +21,8 @@ Lab Twin expertise finder, Patent Bridge.
 
 ## Run it (Windows, macOS or Linux)
 
+**Windows shortcut:** double-click `run_lumen.bat`. It sets everything up on the first run, starts the backend and frontend, and opens http://localhost:5173.
+
 Requirements: Python 3.10+ and Node.js 18+.
 
 ### 1. Backend
