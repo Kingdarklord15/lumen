@@ -15,7 +15,7 @@ if not exist .venv\.installed (
   .venv\Scripts\python -m pip install -r requirements.txt && type nul > .venv\.installed
 )
 if not exist .env copy .env.example .env >nul
-start "Lumen backend" cmd /k ".venv\Scripts\python -m uvicorn app.main:app --reload --port 8000"
+start "Lumen backend" cmd /k ".venv\Scripts\python -m uvicorn app.main:app --reload --port 8765"
 
 cd ..\frontend
 if not exist node_modules (

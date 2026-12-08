@@ -35,10 +35,10 @@ python -m venv .venv
 pip install -r requirements.txt
 copy .env.example .env        # macOS/Linux: cp .env.example .env
 # edit .env: set LUMEN_CONTACT_EMAIL, and an LLM provider + key if you want written answers
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8765
 ```
 
-API docs: http://localhost:8000/docs
+API docs: http://localhost:8765/docs
 
 Optional, for better search and true image search (large download, includes PyTorch):
 
