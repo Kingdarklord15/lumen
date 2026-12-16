@@ -12,7 +12,7 @@ and finds the gaps.
 ![FastAPI](https://img.shields.io/badge/FastAPI-backend-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React_18-TypeScript-61DAFB?logo=react&logoColor=black)
 ![Ollama](https://img.shields.io/badge/LLM-Ollama_(local)-000000?logo=ollama&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-52_passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-72_passing-2ea44f)
 ![Local-first](https://img.shields.io/badge/local--first-no_cloud_needed-6f42c1)
 
 ![Lumen home](docs/screenshots/home.png)
@@ -32,6 +32,7 @@ and finds the gaps.
 - [Tech stack](#tech-stack)
 - [API reference](#api-reference)
 - [Project layout](#project-layout)
+- [New to this code? Start here](#new-to-this-code-start-here)
 - [Testing](#testing)
 - [Troubleshooting](#troubleshooting)
 - [Safety and etiquette](#safety-and-etiquette)
@@ -205,6 +206,7 @@ All settings live in `backend/.env` (copied from `.env.example`).
 |---|---|---|
 | `LUMEN_LLM_PROVIDER` | `none` | `ollama`, `anthropic`, `openai` (any OpenAI-compatible endpoint) or `none` |
 | `LUMEN_LLM_MODEL` | per provider | e.g. `llama3.1:8b` for Ollama |
+| `LUMEN_OLLAMA_NUM_CTX` | `8192` | How much text (in tokens) the Ollama model reads at once. Use `4096` if memory is tight; long evidence may then be cut off |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama is running |
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | | Keys for hosted models |
 | `OPENAI_BASE_URL` | `https://api.openai.com/v1` | Point at LM Studio, Groq, etc. |
@@ -325,7 +327,7 @@ lumen/
 │   │   ├── db.py              SQLite schema + migrations
 │   │   ├── llm/client.py      Ollama / Anthropic / OpenAI-compatible, streaming
 │   │   ├── rag/               query.py (rewrite, multi-query, HyDE) · memory.py (conversations)
-│   │   ├── search/            embedder.py · bm25.py · index.py · hybrid.py · rerank.py
+│   │   ├── search/            embedder.py · bm25.py · index.py · ranking.py · hybrid.py · rerank.py
 │   │   ├── agent/             research_agent.py (pipeline + acquire loop) · evaluator.py · tools.py
 │   │   ├── insights/          trends.py · review.py · explainer.py · compare.py · text.py
 │   │   ├── harvesters/        openalex.py · crossref.py · semantic_scholar.py
@@ -338,16 +340,42 @@ lumen/
 │   │   ├── jobs/              queue.py (two worker lanes) · handlers.py · scheduler.py
 │   │   └── api/               workspaces.py · insights.py · profile.py · misc.py
 │   ├── seeds/                 example workspaces (JSON)
-│   ├── tests/                 52 offline tests
+│   ├── tests/                 72 offline tests
 │   ├── requirements.txt       core (includes fastembed)
 │   └── requirements-ml.txt    optional PyTorch extras
 ├── frontend/src/
 │   ├── pages/                 Home · Ask · Trends · Review · Explain · Compare · Library · Reader · …
-│   ├── components/            Chat.tsx · Sidebar.tsx · common.tsx · modules.tsx
+│   ├── components/            Chat.tsx · Sidebar.tsx · ErrorBoundary.tsx · common.tsx · modules.tsx
+│   ├── hooks/                 useAsync (load data) · useJob (follow a job) · useOnOpen (run once)
 │   └── services/api.ts        typed API client + streaming reader
 ├── docs/screenshots/
 └── data/                      created at run time (git-ignored)
 ```
+
+## New to this code? Start here
+
+Lumen is two programs: a **Python backend** that does the work, and a **React frontend** that shows it.
+They talk through web addresses that start with `/api`. Follow one question through the code and you
+will have seen most of it:
+
+1. `frontend/src/components/Chat.tsx`: you press **Ask**, and `send()` calls `api.askStream`.
+2. `frontend/src/services/api.ts`: every call to the backend is in this one file.
+3. `backend/app/api/workspaces.py`: `ask_workspace_stream` receives the question.
+4. `backend/app/agent/research_agent.py`: `ask_stream` is the whole recipe, step by step
+   (plan → search → find more papers if needed → answer → check).
+5. `backend/app/search/hybrid.py`: `search` finds the best passages.
+6. `backend/app/llm/client.py`: the only file that talks to the AI model.
+
+| I want to… | Look in |
+|---|---|
+| change how a page looks | `frontend/src/pages/` and `frontend/src/styles.css` |
+| add a button that calls the backend | `services/api.ts` (frontend), then `backend/app/api/` |
+| change what the AI is told | `ANSWER_RULES` in `research_agent.py`, `BASE_SYSTEM` in `llm/client.py` |
+| add a setting | `backend/app/config.py` and `backend/.env.example` |
+| add slow background work | a function marked `@handler("name")` in `backend/app/jobs/handlers.py` |
+
+After a change, run the tests below. If one fails, its name tells you which promise you broke;
+`backend/tests/test_reliability.py` is the easiest file to read first.
 
 ## Testing
 
@@ -356,7 +384,7 @@ cd backend
 pytest
 ```
 
-All 52 tests run **offline**: a fake web stands in for OpenAlex, Unpaywall and the PDF hosts. They use
+All 72 tests run **offline**: a fake web stands in for OpenAlex, Unpaywall and the PDF hosts. They use
 researchers from two unrelated fields (materials science and marine biology) to prove the core isn't
 tied to one domain. Model-dependent code paths are tested with a scripted stand-in model.
 
@@ -374,12 +402,14 @@ npm run build
 |---|---|
 | `localhost:5173` refuses to connect | Lumen isn't running: start it with `run_lumen.bat`, or the manual steps. |
 | Requests return "Not Found" or the wrong app answers | Another app is on Lumen's port. Lumen uses **8765** for its backend; check nothing else does. |
-| "Ollama isn't reachable" on the home page | Start the Ollama app (or run `ollama serve`), and check `ollama list` shows the model in `LUMEN_LLM_MODEL`. |
+| "Ollama isn't running" on the home page | Start the Ollama app (or run `ollama serve`), then reload the page. |
+| "The model isn't downloaded yet" on the home page | Run the `ollama pull …` command it shows, or put a model from `ollama list` in `LUMEN_LLM_MODEL`. |
+| Ollama is slow or runs out of memory | Set `LUMEN_OLLAMA_NUM_CTX=4096` in `backend/.env`, or use a smaller model. |
 | Answers are quotes, not written | No model is configured or reachable; see the row above and `LUMEN_LLM_PROVIDER`. |
-| First question is slow | The embedding and reranking models download once (~130 MB). Local models also take 20–60 s per answer on a laptop. |
+| First question is slow | The embedding and reranking models download once (~130 MB); the home page shows when they are ready. Local models also take 20–60 s per answer on a laptop. |
 | Many papers show *Download failed* or *No OA copy* | Normal for paywalled papers. Set `LUMEN_CONTACT_EMAIL` so Unpaywall can find free copies. |
 | Harvest stops at 200 papers or errors | Without a key, OpenAlex limits deep paging. Lumen pages around this, but a free `OPENALEX_API_KEY` is faster. |
-| Search seems to miss new full texts | If Lumen was closed mid-download, the index repairs itself on the next search (large catch-ups run as a background *Indexing full texts* job). |
+| Search seems to miss new full texts | The index repairs itself on the next search (large catch-ups run as a background *Updating search index* job). Only new or changed texts are processed. |
 
 ## Safety and etiquette
 
@@ -387,7 +417,7 @@ npm run build
 - Only **legal open-access** copies are downloaded. Paywalls and bot checks are never bypassed; an HTML
   landing page is recorded as `download_failed`, a missing copy as `no_oa_copy`.
 - PDFs are capped at 50 MB and checked (content type and `%PDF` header) before parsing.
-- Per-host rate limits and retries, and your contact email is sent to OpenAlex and Unpaywall, as they ask.
+- Per-host rate limits and retries, at most 4 papers fetched at a time, and your contact email is sent to OpenAlex and Unpaywall, as they ask.
 - Everything runs on your machine. With Ollama, your questions, chats and papers never leave your computer:
   Lumen only contacts the public paper databases, open-access PDF hosts and, once, the model download site.
 

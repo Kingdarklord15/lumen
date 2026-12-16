@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { DoiLink, ErrorBox, PaperLink, Spinner } from "../components/common";
 import { useWorkspace } from "../context/WorkspaceContext";
@@ -22,8 +22,12 @@ export default function Explain() {
   const { activeId } = useWorkspace();
   const level = (params.get("level") as ExplainLevel) || "student";
   const wid = params.get("w") || activeId;
-  const [refresh, setRefresh] = useState(0);
-  const ex = useAsync(() => api.insights.explain(pid, level, wid, refresh > 0), [pid, level, wid, refresh]);
+  const redo = useRef(false);          // set just before reload() to ask for a new version instead of the saved one
+  const ex = useAsync(() => {
+    const fresh = redo.current;
+    redo.current = false;
+    return api.insights.explain(pid, level, wid, fresh);
+  }, [pid, level, wid]);
   const e = ex.data;
 
   return (
@@ -41,13 +45,13 @@ export default function Explain() {
                 onClick={() => setParams({ level: l.id, ...(wid ? { w: wid } : {}) })}>{l.label}</button>
             ))}
           </div>
-          <button onClick={() => setRefresh((r) => r + 1)} disabled={ex.loading}>Regenerate</button>
+          <button onClick={() => { redo.current = true; ex.reload(); }} disabled={ex.loading}>Regenerate</button>
         </div>
       </div>
       <ErrorBox error={ex.error} />
       {ex.loading ? <div className="card row subtle"><Spinner /> Reading the paper and writing an explanation… (a local model can take a minute)</div> : null}
       {e && !ex.loading ? (
-        <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 320px", alignItems: "start" }}>
+        <div className="grid with-aside">
           <div className="stack">
             <div className="card tldr"><span className="chip accent">TL;DR</span> <span style={{ fontSize: 15 }}>{e.tldr}</span></div>
             <div className="card stack">
@@ -71,7 +75,7 @@ export default function Explain() {
             ) : null}
             {e.questions?.length ? <div className="card"><h3>Questions worth asking next</h3><List items={e.questions} /></div> : null}
           </div>
-          <div className="stack" style={{ position: "sticky", top: 20 }}>
+          <div className="stack sticky">
             <div className="card stack" style={{ gap: 10 }}>
               <h3 style={{ margin: 0 }}>Read these first</h3>
               <span className="small subtle">The foundational works this paper builds on, oldest first.</span>

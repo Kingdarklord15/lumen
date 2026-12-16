@@ -6,6 +6,7 @@ import { useAsync } from "../hooks/useAsync";
 import { useJob } from "../hooks/useJob";
 import { api } from "../services/api";
 import type { Review as ReviewT } from "../types";
+import { dateTime } from "../utils/time";
 
 /** Paragraphs, "- " bullets, **bold** and [n] reference markers. */
 function RichText({ text }: { text: string }) {
@@ -91,11 +92,14 @@ export default function Review() {
       {state.data && !rv && !running ? (
         <div className="card"><Empty title="No review yet">Lumen groups the papers into themes, writes a cited section for each, and lists open questions. It takes a minute or two with a local model.</Empty></div>
       ) : null}
-      {rv ? (
-        <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 260px", alignItems: "start" }}>
+      {rv && !rv.data?.sections ? (
+        <div className="notice">This version was saved by an older Lumen and can't be shown here. Click “Update review” to write a new one, or download it as a file.</div>
+      ) : null}
+      {rv?.data?.sections ? (
+        <div className="grid with-aside">
           <div className="card review stack">
             <div className="row small faint">
-              <span>Version {rv.version} · {new Date(rv.created_at * 1000).toLocaleString()}</span>
+              <span>Version {rv.version} · {dateTime(rv.created_at)}</span>
               <span className="chip">{rv.data.llm === "none" ? "extractive" : rv.data.llm}</span>
               {rv.diff_from_prev ? <span className="chip accent">{rv.diff_from_prev.split("\n")[0]}</span> : null}
             </div>
@@ -147,7 +151,7 @@ export default function Review() {
               </ol>
             </section>
           </div>
-          <div className="card stack small toc" style={{ position: "sticky", top: 20, gap: 6 }}>
+          <div className="card stack small toc sticky" style={{ gap: 6 }}>
             <strong>Contents</strong>
             {rv.data.sections.map((s, i) => <a key={i} className="link" href={`#theme-${i}`}>{s.title}</a>)}
             <a className="link" href="#gaps">Research gaps</a>

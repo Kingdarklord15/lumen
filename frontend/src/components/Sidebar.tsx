@@ -1,4 +1,5 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { useEffect } from "react";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { TYPE_LABEL } from "./common";
 
@@ -32,7 +33,13 @@ export function WorkspaceSwitcher() {
 
 export function Sidebar() {
   const { active, activeId } = useWorkspace();
+  const { pathname } = useLocation();
   const base = activeId ? `/w/${activeId}` : "";
+
+  useEffect(() => {            // on narrow screens the menu scrolls sideways: keep the current page in view
+    document.querySelector(".nav-item.active")?.scrollIntoView({ inline: "center", block: "nearest" });
+  }, [pathname]);
+
   return (
     <aside className="sidebar">
       <div className="brand"><span className="brand-dot" /> Lumen</div>
@@ -42,7 +49,7 @@ export function Sidebar() {
       <Item to="/claims" label="Claim Check" />
 
       <div className="nav-group">Workspace</div>
-      <div style={{ padding: "0 4px 6px" }}><WorkspaceSwitcher /></div>
+      <div style={{ padding: "0 4px" }}><WorkspaceSwitcher /></div>
       {activeId ? (
         <>
           <Item to={base} label="Overview" end />
@@ -56,7 +63,7 @@ export function Sidebar() {
           <Item to={`${base}/compare`} label="Compare & Chat" />
         </>
       ) : (
-        <span className="small faint" style={{ padding: "4px 8px" }}>Pick or create a workspace to see its pages.</span>
+        <span className="small faint sidebar-hint" style={{ padding: "4px 8px" }}>Pick or create a workspace to see its pages.</span>
       )}
     </aside>
   );

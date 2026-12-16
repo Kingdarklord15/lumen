@@ -8,7 +8,7 @@ import time
 import numpy as np
 import pytest
 import requests
-from conftest import FakeResponse
+from conftest import FakeResponse, oa_work
 
 from app import http
 from app.acquisition.fetch import fetch_many
@@ -54,6 +54,24 @@ def test_rebuild_only_embeds_new_or_changed_texts(monkeypatch):
     index.rebuild(wid)
     assert len(embedded) == 1 and "wombats" in embedded[0]
     assert _found(wid, "wombats")[0] == pids[0]
+
+
+def test_finding_papers_embeds_each_one_only_once(web, monkeypatch):
+    from app.jobs.queue import drain, enqueue
+
+    works = [oa_work(f"W{i}", f"Quokka habitat study number {i}", "Quokka habitat on islands", 2020, []) for i in range(5)]
+    web.on("GET", r"api\.openalex\.org/works$", FakeResponse(200, {"results": works, "meta": {}}))
+    wid = service.create_workspace("Quokkas", "topic", seed={"query": "quokka habitat"})["id"]
+    embedded: list[str] = []
+    embedder = get_embedder()
+    original = embedder.embed
+    monkeypatch.setattr(embedder, "embed", lambda texts: embedded.extend(texts) or original(texts))
+    enqueue("harvest", wid)
+    drain()
+    assert len(embedded) == 5 and len(_found(wid, "quokka habitat")) == 5
+    enqueue("harvest", wid)                     # "Re-discover papers" finds the same ones again
+    drain()
+    assert len(embedded) == 5
 
 
 def test_removed_paper_disappears_from_search():

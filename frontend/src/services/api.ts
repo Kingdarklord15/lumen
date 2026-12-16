@@ -10,7 +10,24 @@ export class ApiError extends Error {
   }
 }
 
-async function req<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Reads that are still on their way. Two parts of the page asking for the same thing share one request. */
+const pending = new Map<string, Promise<unknown>>();
+
+function req<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (init.method && init.method !== "GET") {
+    pending.clear();                    // something is about to change, so later reads must ask again
+    return send<T>(path, init);
+  }
+  const running = pending.get(path);
+  if (running) return running as Promise<T>;
+  const started: Promise<T> = send<T>(path, init).finally(() => {
+    if (pending.get(path) === started) pending.delete(path);
+  });
+  pending.set(path, started);
+  return started;
+}
+
+async function send<T>(path: string, init: RequestInit): Promise<T> {
   const headers = init.body instanceof FormData ? init.headers : { "Content-Type": "application/json", ...init.headers };
   const res = await fetch(`/api${path}`, { ...init, headers });
   if (!res.ok) {

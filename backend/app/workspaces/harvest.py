@@ -69,6 +69,7 @@ SIM_FLOOR = {"fastembed": 0.63, "ollama": 0.5}
 
 def harvest_topic(wid: str, ws: dict, rules: VerificationRules, progress: Progress = _noop, limit: int = 300) -> dict:
     from ..search.embedder import cosine, embed_query, get_embedder
+    from ..search.index import abstract_text, embed_texts
 
     query = topic_query(ws)
     seed = ws.get("seed") or {}
@@ -81,11 +82,11 @@ def harvest_topic(wid: str, ws: dict, rules: VerificationRules, progress: Progre
         log.warning("semantic scholar failed: %s", e)
     candidates = _dedupe(works)
     progress(0.6, f"Scoring {len(candidates)} candidates")
-    emb = get_embedder()
     qv = embed_query(query)
-    min_sim = max(rules.min_similarity, SIM_FLOOR.get(emb.name.split(":")[0], 0.0))
-    texts = [f"{w.get('title', '')}. {w.get('abstract', '')}" for w in candidates]
-    vecs = emb.embed(texts) if texts else []
+    min_sim = max(rules.min_similarity, SIM_FLOOR.get(get_embedder().name.split(":")[0], 0.0))
+    # exactly the text the search index uses, so the index can reuse these vectors
+    texts = [abstract_text(w.get("title", ""), w.get("abstract")) for w in candidates]
+    vecs = embed_texts(wid, texts, progress=lambda p, _: progress(0.6 + 0.3 * p, f"Scored {round(p * 100)}% of the new papers"))
     terms = [t.lower() for t in (seed.get("topics") or []) + rules.domain_topics]
     negs = [t.lower() for t in rules.negative_terms]
     accepted = new = 0

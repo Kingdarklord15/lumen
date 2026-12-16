@@ -50,7 +50,7 @@ export default function Compare() {
         <span className="subtle">Pick 2–{MAX} papers to see them side by side (problem, approach, data, results, limitations), each cell backed by a passage. Then chat with just those papers.</span>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: "minmax(0, 1fr) 320px", alignItems: "start" }}>
+      <div className="grid with-aside">
         <div className="card stack">
           <form className="row" onSubmit={(e) => { e.preventDefault(); setQuery(q); }}>
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find papers in this workspace" style={{ flex: 1 }} />
@@ -71,7 +71,7 @@ export default function Compare() {
             })}
           </div>
         </div>
-        <div className="card stack" style={{ position: "sticky", top: 20 }}>
+        <div className="card stack sticky">
           <strong>Selected ({selected.length}/{MAX})</strong>
           {selected.length === 0 ? <span className="small faint">Tick papers on the left.</span> : null}
           {selected.map((s, i) => (

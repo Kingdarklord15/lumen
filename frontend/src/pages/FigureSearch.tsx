@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Empty, ErrorBox, Spinner } from "../components/common";
 import { FigureGrid, ImageDropSearch } from "../components/modules";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { useOnOpen } from "../hooks/useOnOpen";
 import { api } from "../services/api";
 import type { FigureHit } from "../types";
 
@@ -36,10 +37,7 @@ export default function FigureSearch() {
     run(() => api.figures.search(q.trim(), scope));
   };
 
-  useEffect(() => {
-    if (q) submit();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useOnOpen(() => { if (q) submit(); });
 
   const byImage = (f: File) => {
     setPreview(URL.createObjectURL(f));

@@ -1,4 +1,5 @@
-import { Outlet, Route, Routes } from "react-router-dom";
+import { Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Sidebar } from "./components/Sidebar";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
 import Ask from "./pages/Ask";
@@ -17,12 +18,19 @@ import Trends from "./pages/Trends";
 import WorkspaceWizard from "./pages/WorkspaceWizard";
 import Workspaces from "./pages/Workspaces";
 
+/** The current page. The key changes with the address, so React starts every page fresh:
+ *  nothing is left over from another workspace, and a page that crashed doesn't block the next one. */
+function CurrentPage() {
+  const { pathname } = useLocation();
+  return <ErrorBoundary key={pathname}><Outlet /></ErrorBoundary>;
+}
+
 function Shell() {
   return (
     <WorkspaceProvider>
       <div className="app">
         <Sidebar />
-        <main className="main"><Outlet /></main>
+        <main className="main"><CurrentPage /></main>
       </div>
     </WorkspaceProvider>
   );

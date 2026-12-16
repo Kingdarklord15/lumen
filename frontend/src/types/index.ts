@@ -90,7 +90,7 @@ export interface Job {
   params: Record<string, unknown>;
   status: "queued" | "running" | "done" | "failed";
   progress: number;
-  log: string;
+  log?: string;                     // only when one job is requested, not in lists
   result: Record<string, unknown> | null;
   created_at: number;
   started_at: number | null;
@@ -343,9 +343,9 @@ export interface Health {
   ok: boolean;
   llm: string;
   llm_model?: string | null;
-  llm_configured?: string;
-  embedder: string;
-  reranker?: string;
+  llm_problem: string;              // what to do when the AI model can't be used; "" when it works
+  embedder: string | null;          // null while the search models are loading
+  reranker: string | null;
   query_rewrite?: boolean;
   contact_email_set: boolean;
 }

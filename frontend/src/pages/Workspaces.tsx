@@ -3,12 +3,7 @@ import { Empty, ErrorBox, Spinner, TYPE_LABEL } from "../components/common";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
-
-function ago(ts: number | null) {
-  if (!ts) return "never";
-  const d = (Date.now() / 1000 - ts) / 86400;
-  return d < 1 ? "today" : `${Math.floor(d)} days ago`;
-}
+import { timeAgo } from "../utils/time";
 
 export default function Workspaces() {
   const { workspaces, refresh } = useWorkspace();
@@ -40,7 +35,7 @@ export default function Workspaces() {
       {workspaces.length === 0 ? (
         <div className="card"><Empty title="No workspaces yet">Create one to start building a library.</Empty></div>
       ) : (
-        <div className="card" style={{ padding: 0 }}>
+        <div className="card table-card">
           <table>
             <thead>
               <tr><th>Name</th><th>Type</th><th>Papers</th><th>Full text</th><th>Refresh</th><th>Last refreshed</th><th /></tr>
@@ -61,7 +56,7 @@ export default function Workspaces() {
                       <option value="off">Off</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option>
                     </select>
                   </td>
-                  <td className="small subtle">{ago(w.last_refreshed_at)}</td>
+                  <td className="small subtle">{timeAgo(w.last_refreshed_at)}</td>
                   <td><button className="ghost danger" onClick={() => remove(w.id, w.name)}>Delete</button></td>
                 </tr>
               ))}

@@ -50,7 +50,7 @@ export default function Library() {
       {lib.loading && !lib.data ? <Spinner /> : null}
       {lib.data && lib.data.items.length === 0 ? <div className="card"><Empty title="No papers match">Try clearing the filters, or add sources on the Sources & Jobs page.</Empty></div> : null}
       {lib.data && lib.data.items.length > 0 ? (
-        <div className="card" style={{ padding: 0 }}>
+        <div className="card table-card">
           <table>
             <thead><tr><th>Paper</th><th>Year</th><th>Cited</th><th>Access</th><th>Full text</th><th /></tr></thead>
             <tbody>

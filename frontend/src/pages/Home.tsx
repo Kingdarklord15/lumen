@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { TYPE_LABEL } from "../components/common";
+import { Spinner, TYPE_LABEL } from "../components/common";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
@@ -21,6 +21,15 @@ export default function Home() {
   const nav = useNavigate();
   const { workspaces } = useWorkspace();
   const health = useAsync(() => api.health(), []);
+  const modelsLoading = !!health.data && (!health.data.embedder || !health.data.reranker);
+  const { reload: checkAgain } = health;
+
+  useEffect(() => {            // check again every few seconds until the search models are ready
+    if (!modelsLoading) return;
+    const timer = window.setInterval(checkAgain, 3000);
+    return () => window.clearInterval(timer);
+  }, [modelsLoading, checkAgain]);
+
   const current = MODES.find((m) => m.id === mode)!;
 
   const submit = (e: FormEvent) => {
@@ -51,23 +60,23 @@ export default function Home() {
         </div>
       </div>
 
-      {health.data && (health.data.llm === "none" || !health.data.contact_email_set) ? (
-        <div className="notice" style={{ marginBottom: 18 }}>
-          {health.data.llm === "none"
-            ? health.data.llm_configured === "ollama"
-              ? "Ollama isn't reachable: start the Ollama app for written answers (until then answers are extractive quotes). "
-              : "No LLM configured: answers are extractive quotes. Set LUMEN_LLM_PROVIDER=ollama (or an API key) in backend/.env for written answers. "
-            : ""}
-          {!health.data.contact_email_set ? "Set LUMEN_CONTACT_EMAIL so OpenAlex and Unpaywall serve you politely (Unpaywall needs it)." : ""}
+      {health.data && (health.data.llm_problem || !health.data.contact_email_set) ? (
+        <div className="notice stack" style={{ marginBottom: 18, gap: 6 }}>
+          {health.data.llm_problem ? <span><strong>Answers will be quotes from the papers for now.</strong> {health.data.llm_problem}</span> : null}
+          {!health.data.contact_email_set ? <span><strong>Some free PDFs can't be found yet.</strong> Add your email as LUMEN_CONTACT_EMAIL in backend/.env (Unpaywall asks for one).</span> : null}
         </div>
       ) : null}
       {health.error ? <div className="error" style={{ marginBottom: 18 }}>Backend not reachable: start Lumen with <code>run_lumen.bat</code> (backend on port 8765)</div> : null}
       {health.data ? (
         <div className="row small faint" style={{ marginBottom: 18, gap: 6 }}>
-          <span>RAG stack:</span>
-          <span className="chip" title="Answer model">{health.data.llm === "none" ? "no LLM" : health.data.llm_model ?? health.data.llm}</span>
-          <span className="chip" title="Embeddings">{health.data.embedder}</span>
-          <span className="chip" title="Reranker">rerank: {health.data.reranker}</span>
+          <span>Running on:</span>
+          <span className="chip" title="The model that writes answers">{health.data.llm === "none" ? "no AI model" : health.data.llm_model ?? health.data.llm}</span>
+          {modelsLoading ? <span className="chip"><Spinner /> loading search models (the first time downloads about 130 MB)</span> : (
+            <>
+              <span className="chip" title="Finds passages by meaning">{health.data.embedder}</span>
+              <span className="chip" title="Re-sorts the best passages">{health.data.reranker}</span>
+            </>
+          )}
           {health.data.query_rewrite ? <span className="chip" title="Query rewriting, multi-query and HyDE">query rewriting</span> : null}
         </div>
       ) : null}

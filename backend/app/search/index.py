@@ -1,14 +1,14 @@
 """The search index of each workspace: a vector for every passage (search by meaning) and a BM25
 keyword index (search by words). Both are saved in the workspace's folder.
 
-There is one way to update it: `rebuild`. It lists everything that should be searchable and only
-embeds the texts that are new or have changed (embedding is the slow part); the rest is reused.
+There is one way to update it: `rebuild`. It lists everything that should be searchable and gets the
+vectors from `embed_texts`, which only computes the ones it doesn't have yet. That matters: turning
+text into vectors is by far the slowest step in Lumen.
 Before each search, `stale_publications` checks that the index still matches the library, so papers
 that were added, read or removed in the meantime are picked up by themselves."""
 from __future__ import annotations
 
 import hashlib
-import logging
 import pickle
 from pathlib import Path
 from typing import Callable
@@ -21,10 +21,9 @@ from ..db import get_conn
 from .bm25 import BM25
 from .embedder import get_embedder
 
-log = logging.getLogger(__name__)
 Progress = Callable[[float, str], None]
 
-EMBED_BATCH = 256
+EMBED_BATCH = 64           # texts embedded between two progress updates
 SYNC_REPAIR_MAX = 10       # up to this many out-of-date papers are fixed during a search; more go to a background job
 
 
@@ -38,6 +37,7 @@ class WorkspaceIndex:
 
 
 _cache: dict[str, tuple[float, WorkspaceIndex]] = {}      # workspace id → (file time, index)
+_recent: dict[tuple[str, str], np.ndarray] = {}           # (embedder, fingerprint) → vector made since the last save
 
 
 def _kind(unit_id: str) -> str:
@@ -54,6 +54,11 @@ def _fingerprint(text: str) -> str:
 
 
 # ---------- what should be searchable ----------
+
+def abstract_text(title: str, abstract: str | None) -> str:
+    """The searchable text of a paper whose full text Lumen hasn't read."""
+    return f"{title}\n{abstract or ''}"
+
 
 _PAPERS_SQL = """
     SELECT p.id, p.title, p.abstract,
@@ -72,7 +77,7 @@ def workspace_units(wid: str) -> list[tuple[str, str, str]]:
                 chunks = c.execute("SELECT id, section, text FROM chunks WHERE publication_id=? ORDER BY seq", (pid,))
                 units += [(cid, pid, f"{title} — {section}\n{text}") for cid, section, text in chunks]
             elif title:
-                units.append((f"abs:{pid}", pid, f"{title}\n{abstract or ''}"))
+                units.append((f"abs:{pid}", pid, abstract_text(title, abstract)))
     return units
 
 
@@ -120,8 +125,9 @@ def load(wid: str, use_cache: bool = True) -> WorkspaceIndex | None:
     return idx
 
 
-def _saved_vectors(wid: str, embedder: str) -> dict[str, tuple[str | None, np.ndarray]]:
-    """passage id → (fingerprint of its text, vector), for reuse. The fingerprint is None in old files."""
+def _saved_vectors(wid: str, embedder: str, fingerprint_of: dict[str, str] | None = None) -> dict[str, np.ndarray]:
+    """Fingerprint of a text → its vector, from the saved index.
+    Older versions of Lumen didn't save fingerprints; for those, `fingerprint_of` (passage id → fingerprint) fills in."""
     vpath, _ = _paths(wid)
     if not vpath.exists():
         return {}
@@ -129,11 +135,42 @@ def _saved_vectors(wid: str, embedder: str) -> dict[str, tuple[str | None, np.nd
         if str(data["embedder"]) != embedder:
             return {}                                  # vectors from different models can't be mixed
         ids, vectors = data["ids"].tolist(), data["vectors"]
-        fingerprints = data["fingerprints"].tolist() if "fingerprints" in data else [None] * len(ids)
-    return {uid: (fp, vec) for uid, fp, vec in zip(ids, fingerprints, vectors)}
+        if "fingerprints" in data:
+            fingerprints = data["fingerprints"].tolist()
+        else:
+            fingerprints = [(fingerprint_of or {}).get(uid, "") for uid in ids]
+    return dict(zip(fingerprints, vectors))
 
 
 # ---------- updating ----------
+
+def embed_texts(wid: str, texts: list[str], saved: dict[str, np.ndarray] | None = None,
+                progress: Progress | None = None) -> np.ndarray:
+    """One vector per text. Texts this workspace has embedded before are looked up instead of computed again."""
+    embedder = get_embedder()
+    if saved is None:
+        saved = _saved_vectors(wid, embedder.name)
+    fingerprints = [_fingerprint(text) for text in texts]
+    vectors = np.zeros((len(texts), embedder.dim), dtype=np.float32)
+    missing = []
+    for i, fingerprint in enumerate(fingerprints):
+        known = saved.get(fingerprint)
+        if known is None:
+            known = _recent.get((embedder.name, fingerprint))
+        if known is None:
+            missing.append(i)
+        else:
+            vectors[i] = known
+    for start in range(0, len(missing), EMBED_BATCH):
+        batch = missing[start:start + EMBED_BATCH]
+        vectors[batch] = embedder.embed([texts[i] for i in batch])
+        for i in batch:
+            _recent[embedder.name, fingerprints[i]] = vectors[i]
+        if progress:
+            done = start + len(batch)
+            progress(done / len(missing), f"Indexed {done}/{len(missing)} new passages")
+    return vectors
+
 
 def rebuild(wid: str, progress: Progress | None = None, wait: bool = True) -> WorkspaceIndex | None:
     """Bring the index up to date and return it.
@@ -153,28 +190,13 @@ def _rebuild(wid: str, progress: Progress | None) -> WorkspaceIndex:
     embedder = get_embedder()
     units = workspace_units(wid)
     texts = [text for _, _, text in units]
-    fingerprints = [_fingerprint(text) for text in texts]
-
-    saved = _saved_vectors(wid, embedder.name)
-    vectors = np.zeros((len(units), embedder.dim), dtype=np.float32)
-    to_embed = []
-    for i, (uid, _, _) in enumerate(units):
-        old_fingerprint, old_vector = saved.get(uid, ("", None))
-        if old_vector is not None and old_fingerprint in (None, fingerprints[i]):
-            vectors[i] = old_vector
-        else:
-            to_embed.append(i)
-    for start in range(0, len(to_embed), EMBED_BATCH):
-        batch = to_embed[start:start + EMBED_BATCH]
-        vectors[batch] = embedder.embed([texts[i] for i in batch])
-        if progress:
-            done = start + len(batch)
-            progress(done / len(to_embed), f"Indexed {done}/{len(to_embed)} new passages")
-
     ids = [uid for uid, _, _ in units]
+    fingerprints = [_fingerprint(text) for text in texts]
+    saved = _saved_vectors(wid, embedder.name, dict(zip(ids, fingerprints)))
+    vectors = embed_texts(wid, texts, saved, progress)
     idx = WorkspaceIndex(ids, [pid for _, pid, _ in units], vectors, BM25().build(ids, texts), embedder.name)
     _save(wid, idx, fingerprints)
-    log.info("index of %s: %d passages, %d newly embedded", wid, len(ids), len(to_embed))
+    _recent.clear()
     return idx
 
 

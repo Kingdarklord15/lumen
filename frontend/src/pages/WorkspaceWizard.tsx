@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBox, Spinner, TYPE_LABEL } from "../components/common";
 import { AuthorCandidateCard } from "../components/modules";
 import { useWorkspace } from "../context/WorkspaceContext";
+import { useOnOpen } from "../hooks/useOnOpen";
 import { api } from "../services/api";
 import type { AuthorCandidate, RefreshSchedule, WorkspaceType } from "../types";
 
@@ -66,10 +67,7 @@ export default function WorkspaceWizard() {
     }
   };
 
-  useEffect(() => {
-    if (type === "researcher" && q && !cands) findAuthors();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useOnOpen(() => { if (type === "researcher" && q) findAuthors(); });
 
   const build = async () => {
     setBusy(true);

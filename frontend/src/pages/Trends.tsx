@@ -60,7 +60,7 @@ export default function Trends() {
       {r && !r.enough_data ? <div className="card"><Empty title="Not enough papers yet">{r.message}</Empty></div> : null}
       {r && r.enough_data ? (
         <>
-          <div className="grid" style={{ gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)" }}>
+          <div className="grid two-thirds">
             <div className="card stack">
               <h3 style={{ margin: 0 }}>Briefing</h3>
               {briefing.loading ? <div className="row small subtle"><Spinner /> Writing a short briefing…</div> : <p style={{ margin: 0 }}>{briefing.data?.briefing}</p>}

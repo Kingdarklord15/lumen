@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { DoiLink, ErrorBox, FulltextChip, Spinner } from "../components/common";
 import { FigureGrid } from "../components/modules";
@@ -10,14 +9,9 @@ export default function Reader() {
   const [params, setParams] = useSearchParams();
   const paper = useAsync(() => api.papers.get(pid), [pid]);
   const pages = paper.data?.pages ?? [];
-  const [page, setPage] = useState<number | null>(params.get("page") ? Number(params.get("page")) : null);
-  const current = page ?? pages[0]?.page ?? null;
+  const current = Number(params.get("page")) || pages[0]?.page || null;
+  const setPage = (page: number) => setParams({ page: String(page) }, { replace: true });
   const chunks = useAsync(() => (current ? api.papers.chunks(pid, current) : Promise.resolve([])), [pid, current]);
-
-  useEffect(() => {
-    if (current) setParams({ page: String(current) }, { replace: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current]);
 
   if (paper.loading && !paper.data) return <Spinner />;
   if (paper.error || !paper.data) return <ErrorBox error={paper.error ?? "Paper not found"} />;
@@ -44,10 +38,10 @@ export default function Reader() {
       {pages.length === 0 ? (
         <div className="notice">No full text yet{p.fulltext_state === "no_oa_copy" ? ": no legal open-access copy was found." : "."} Searches use the abstract.</div>
       ) : (
-        <div className="grid" style={{ gridTemplateColumns: "160px minmax(0, 1fr)" }}>
-          <div className="stack" style={{ gap: 4 }}>
+        <div className="grid with-page-list">
+          <div className="page-list">
             {pages.map((pg) => (
-              <button key={pg.page} className={pg.page === current ? "primary" : "ghost"} onClick={() => setPage(pg.page)} style={{ justifyContent: "space-between" }}>
+              <button key={pg.page} className={pg.page === current ? "primary" : "ghost"} onClick={() => setPage(pg.page)}>
                 Page {pg.page} <span className="small">{pg.sections?.split(",")[0]}</span>
               </button>
             ))}

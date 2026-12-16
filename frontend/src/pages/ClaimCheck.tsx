@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ErrorBox, Spinner } from "../components/common";
 import { AgentTrace, ClaimVerdictCard } from "../components/modules";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useAsync } from "../hooks/useAsync";
+import { useOnOpen } from "../hooks/useOnOpen";
 import { api } from "../services/api";
 import type { ClaimVerdict } from "../types";
 
@@ -33,10 +34,7 @@ export default function ClaimCheck() {
     }
   };
 
-  useEffect(() => {
-    if (text) check();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  useOnOpen(() => { if (text) check(); });
 
   const open = async (id: string) => setResult(await api.claims.get(id));
 
@@ -57,14 +55,14 @@ export default function ClaimCheck() {
       </form>
       <ErrorBox error={error} />
       {result ? (
-        <div className="grid" style={{ gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)" }}>
+        <div className="grid two-thirds">
           <ClaimVerdictCard v={result} />
           {result.trace?.length ? <div className="card"><h3>Trace</h3><AgentTrace steps={result.trace} /></div> : <div />}
         </div>
       ) : null}
 
       <h2>Checked claims</h2>
-      <div className="card" style={{ padding: 0 }}>
+      <div className="card table-card">
         <table>
           <tbody>
             {(history.data ?? []).map((c) => (

@@ -45,15 +45,23 @@ export function FulltextChip({ state }: { state: FulltextState }) {
   return <span className={`chip ${tone}`}>{label}</span>;
 }
 
+export const JOB_LABEL: Record<Job["kind"], string> = {
+  harvest: "Building workspace",
+  fetch_oa: "Fetching open-access full text",
+  ingest_upload: "Reading PDF",
+  refresh: "Refreshing",
+  review: "Writing review",
+  reindex: "Updating search index",
+};
+
 export function JobProgress({ job, compact = false }: { job: Job | null; compact?: boolean }) {
   if (!job) return null;
   const pct = Math.round((job.progress || 0) * 100);
-  const label = { harvest: "Building workspace", fetch_oa: "Fetching open-access full text", ingest_upload: "Ingesting PDF", refresh: "Refreshing", review: "Writing review", reindex: "Indexing full texts" }[job.kind];
   return (
     <div className="card flat stack" style={{ gap: 8 }}>
       <div className="row">
         {job.status === "running" || job.status === "queued" ? <Spinner /> : null}
-        <strong>{label}</strong>
+        <strong>{JOB_LABEL[job.kind]}</strong>
         <span className={`chip ${job.status === "done" ? "good" : job.status === "failed" ? "bad" : "accent"}`}>{job.status}</span>
         <span className="spacer" />
         <span className="small subtle">{pct}%</span>

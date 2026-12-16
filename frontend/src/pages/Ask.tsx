@@ -3,14 +3,7 @@ import { Chat } from "../components/Chat";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useAsync } from "../hooks/useAsync";
 import { api } from "../services/api";
-
-function ago(ts: number): string {
-  const s = Date.now() / 1000 - ts;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  return new Date(ts * 1000).toLocaleDateString();
-}
+import { timeAgo } from "../utils/time";
 
 export default function Ask() {
   const { id = "" } = useParams();
@@ -27,22 +20,25 @@ export default function Ask() {
   };
 
   return (
-    <div className="grid" style={{ gridTemplateColumns: "220px minmax(0, 1fr)", alignItems: "start", gap: 20 }}>
-      <div className="stack" style={{ gap: 6, position: "sticky", top: 20 }}>
+    <div className="grid with-chat-list">
+      <div className="stack sticky" style={{ gap: 6 }}>
         <button className="primary" onClick={() => open(null)}>+ New chat</button>
-        <div className="nav-group" style={{ paddingLeft: 2 }}>Conversations</div>
+        <div className="small faint" style={{ paddingTop: 8 }}>Conversations</div>
         {(convs.data ?? []).length === 0 ? <span className="small faint">Your chats are saved here.</span> : null}
+        <div className="chat-list">
         {(convs.data ?? []).map((c) => (
-          <div key={c.id} className={`conv ${c.id === cid ? "on" : ""}`} onClick={() => open(c.id)} title={c.title}>
+          <div key={c.id} className={`conv ${c.id === cid ? "on" : ""}`} title={c.title} role="button" tabIndex={0}
+            onClick={() => open(c.id)} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) open(c.id); }}>
             <div className="conv-title">{c.title}</div>
             <div className="row small faint" style={{ gap: 6 }}>
-              <span>{ago(c.updated_at)}</span>
+              <span>{timeAgo(c.updated_at)}</span>
               {c.scope?.length ? <span className="chip">{c.scope.length} papers</span> : null}
               <span className="spacer" />
-              <button className="ghost small" onClick={(e) => { e.stopPropagation(); remove(c.id); }} title="Delete chat">✕</button>
+              <button className="ghost small" onClick={(e) => { e.stopPropagation(); remove(c.id); }} title="Delete chat" aria-label="Delete chat">✕</button>
             </div>
           </div>
         ))}
+        </div>
       </div>
       <div className="stack" style={{ gap: 18 }}>
         <div>

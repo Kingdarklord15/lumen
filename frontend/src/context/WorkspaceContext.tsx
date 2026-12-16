@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { api } from "../services/api";
 import type { Workspace } from "../types";
@@ -19,15 +19,18 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [active, setActive] = useState<Workspace | null>(null);
 
+  const currentId = useRef(id);
+  currentId.current = id;
+
   const refresh = useCallback(() => {
     api.workspaces.list().then(setWorkspaces).catch(() => setWorkspaces([]));
-    if (id) api.workspaces.get(id).then(setActive).catch(() => setActive(null));
+    // ignore a late reply when the user has already moved on to another workspace
+    const show = (w: Workspace | null) => { if (currentId.current === id) setActive(w); };
+    if (id) api.workspaces.get(id).then(show).catch(() => show(null));
+    else setActive(null);
   }, [id]);
 
-  useEffect(() => {
-    if (!id) setActive(null);
-    refresh();
-  }, [id, refresh]);
+  useEffect(refresh, [refresh]);
 
   return (
     <WorkspaceContext.Provider value={{ workspaces, active, activeId: id ?? null, refresh }}>

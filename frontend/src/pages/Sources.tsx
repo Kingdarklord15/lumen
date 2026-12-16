@@ -1,12 +1,21 @@
 import { useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
-import { ErrorBox, JobProgress } from "../components/common";
+import { ErrorBox, JOB_LABEL, JobProgress } from "../components/common";
 import { useAsync } from "../hooks/useAsync";
 import { useJob } from "../hooks/useJob";
 import { api } from "../services/api";
+import type { Job } from "../types";
+import { dateTime } from "../utils/time";
 
-function when(ts: number | null) {
-  return ts ? new Date(ts * 1000).toLocaleString() : "—";
+/** A job's result in words, e.g. "attempted: 40 · ingested: 31 · no oa copy: 9", or why it failed. */
+function outcome(job: Job): string {
+  const { error, states, ...rest } = (job.result ?? {}) as Record<string, unknown>;
+  if (error) return String(error);
+  return Object.entries({ ...rest, ...(states as object | undefined) })
+    .filter(([, value]) => typeof value === "number" || typeof value === "string")
+    .filter(([name]) => !name.endsWith("_id"))
+    .map(([name, value]) => `${name.replace(/_/g, " ")}: ${value}`)
+    .join(" · ");
 }
 
 export default function Sources() {
@@ -86,18 +95,18 @@ export default function Sources() {
       <JobProgress job={job} />
 
       <h2>Job history</h2>
-      <div className="card" style={{ padding: 0 }}>
+      <div className="card table-card">
         <table>
           <thead><tr><th>Job</th><th>Status</th><th>Progress</th><th>Started</th><th>Finished</th><th>Result</th></tr></thead>
           <tbody>
             {(jobs.data ?? []).map((j) => (
               <tr key={j.id}>
-                <td>{j.kind}</td>
+                <td>{JOB_LABEL[j.kind] ?? j.kind}</td>
                 <td><span className={`chip ${j.status === "done" ? "good" : j.status === "failed" ? "bad" : "accent"}`}>{j.status}</span></td>
                 <td>{Math.round(j.progress * 100)}%</td>
-                <td className="small subtle">{when(j.started_at)}</td>
-                <td className="small subtle">{when(j.finished_at)}</td>
-                <td className="small"><code>{j.result ? JSON.stringify(j.result).slice(0, 120) : ""}</code></td>
+                <td className="small subtle">{dateTime(j.started_at)}</td>
+                <td className="small subtle">{dateTime(j.finished_at)}</td>
+                <td className="small subtle">{outcome(j)}</td>
               </tr>
             ))}
             {jobs.data?.length === 0 ? <tr><td colSpan={6} className="faint">No jobs yet.</td></tr> : null}

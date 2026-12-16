@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { api } from "../services/api";
 import type { AgentTraceStep, AskResponse, ChatMessage, Citation } from "../types";
 import { DoiLink, ErrorBox, NewBadge, PaperLink, Spinner } from "./common";
@@ -12,7 +12,7 @@ export function AnswerText({ text, onCite }: { text: string; onCite?: (tag: stri
       {parts.map((p, i) => {
         const tags = p.match(/E\d+/g);
         if (/^\[E\d+/.test(p) && tags) {
-          return <Fragment key={i}>{tags.map((t) => <span key={t} className="cite" onClick={() => onCite?.(t)}>{t.slice(1)}</span>)}</Fragment>;
+          return <Fragment key={i}>{tags.map((t) => <button key={t} type="button" className="cite" title="Show this source" onClick={() => onCite?.(t)}>{t.slice(1)}</button>)}</Fragment>;
         }
         return <Fragment key={i}>{p}</Fragment>;
       })}
@@ -48,13 +48,13 @@ function fromMessages(msgs: ChatMessage[]): Turn[] {
   return turns;
 }
 
-function Sources({ citations, focus }: { citations: Citation[]; focus: string | null }) {
+function Sources({ turnKey, citations, focus }: { turnKey: string; citations: Citation[]; focus: string | null }) {
   const shown = citations.filter((c) => c.used || citations.every((x) => !x.used));
   if (!shown.length) return null;
   return (
     <div className="stack" style={{ gap: 10 }}>
       {shown.map((c) => (
-        <div key={c.tag} id={`cite-${c.tag}`} className="stack" style={{ gap: 4, outline: focus === c.tag ? "2px solid var(--accent-soft)" : "none", borderRadius: 6 }}>
+        <div key={c.tag} id={`${turnKey}-${c.tag}`} className="stack" style={{ gap: 4, outline: focus === c.tag ? "2px solid var(--accent-soft)" : "none", borderRadius: 6 }}>
           <div className="row small" style={{ gap: 6 }}>
             <span className="cite">{c.tag.slice(1)}</span>
             <PaperLink id={c.publication_id} title={c.title} page={c.page} />
@@ -70,16 +70,24 @@ function Sources({ citations, focus }: { citations: Citation[]; focus: string | 
   );
 }
 
-function TurnView({ t }: { t: Turn }) {
-  const [focus, setFocus] = useState<string | null>(null);
+/** One question with its answer. `memo` skips finished turns while a new answer is streaming in. */
+const TurnView = memo(function TurnView({ t }: { t: Turn }) {
+  const [focus, setFocus] = useState<{ tag: string } | null>(null);      // the source that was clicked last
+  const [showSources, setShowSources] = useState(false);
+
+  useEffect(() => { if (!t.streaming) setShowSources(true); }, [t.streaming]);
+  useEffect(() => {            // scroll to the clicked source (every turn has its own E1, so the id includes the turn)
+    if (focus) document.getElementById(`${t.key}-${focus.tag}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [focus, t.key]);
   const r = t.result;
   const plan = r?.retrieval?.plan;
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className="bubble user">{t.question}</div>
       <div className="card stack">
-        {t.answer ? <AnswerText text={t.answer} onCite={(tag) => { setFocus(tag); document.getElementById(`cite-${tag}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" }); }} />
-          : t.streaming ? <div className="row subtle small"><Spinner /> {t.trace[t.trace.length - 1]?.detail ?? "Thinking…"}</div> : null}
+        {t.answer ? <AnswerText text={t.answer} onCite={(tag) => { setShowSources(true); setFocus({ tag }); }} />
+          : t.streaming ? <div className="row subtle small"><Spinner /> {t.trace[t.trace.length - 1]?.detail ?? "Thinking…"}</div>
+          : t.error ? null : <span className="subtle small">This question was stopped before it was answered.</span>}
         {t.streaming && t.answer ? <span className="caret" /> : null}
         <ErrorBox error={t.error} />
         {r ? (
@@ -99,9 +107,9 @@ function TurnView({ t }: { t: Turn }) {
             <ul>{r.faithfulness.unsupported.map((s, i) => <li key={i}>{s}</li>)}</ul></details>
         ) : null}
         {t.citations.length ? (
-          <details open={!t.streaming}>
+          <details open={showSources} onToggle={(e) => setShowSources(e.currentTarget.open)}>
             <summary className="subtle small" style={{ cursor: "pointer" }}>Sources ({t.citations.filter((c) => c.used).length || t.citations.length})</summary>
-            <div style={{ marginTop: 10 }}><Sources citations={t.citations} focus={focus} /></div>
+            <div style={{ marginTop: 10 }}><Sources turnKey={t.key} citations={t.citations} focus={focus?.tag ?? null} /></div>
           </details>
         ) : null}
         {plan || t.trace.length ? (
@@ -119,7 +127,7 @@ function TurnView({ t }: { t: Turn }) {
       </div>
     </div>
   );
-}
+});
 
 export function Chat({ workspaceId, conversationId, scope, onConversation, placeholder, allowAcquireDefault = true }: {
   workspaceId: string;
@@ -141,12 +149,16 @@ export function Chat({ workspaceId, conversationId, scope, onConversation, place
 
   useEffect(() => {
     if (conversationId && conversationId === convRef.current && turns.length) return; // we just created it
+    abort.current?.abort();            // another chat was opened: stop writing the old answer
     convRef.current = conversationId;
     setLoadError(null);
-    if (!conversationId) { setTurns([]); return; }
+    setTurns([]);
+    if (!conversationId) return;
+    let current = true;                // becomes false when yet another chat is opened before this one has loaded
     api.conversations.get(conversationId)
-      .then((c) => setTurns(fromMessages(c.messages ?? [])))
-      .catch((e: Error) => setLoadError(e.message));
+      .then((c) => current && setTurns(fromMessages(c.messages ?? [])))
+      .catch((e: Error) => current && setLoadError(e.message));
+    return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
 

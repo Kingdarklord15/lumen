@@ -38,7 +38,7 @@ export default function Profile() {
         </div>
       </div>
 
-      <div className="grid" style={{ gridTemplateColumns: "minmax(0, 2fr) minmax(0, 1fr)" }}>
+      <div className="grid two-thirds">
         <div className="card">
           <h3>Top papers</h3>
           <div className="stack" style={{ gap: 10 }}>
