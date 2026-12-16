@@ -105,8 +105,9 @@ def paper_vectors(wid: str, items: list[dict]) -> np.ndarray:
 
 def themes(items: list[dict], wid: str | None = None) -> list[dict]:
     texts = [f"{p['title']}. {p.get('abstract') or ''}" for p in items]
+    phrase_sets = [set(T.phrases(t)) for t in texts]
     if len(items) < 6:
-        return [{"label": "All papers", "terms": T.distinctive_terms(texts, texts, 5), "idx": list(range(len(items)))}]
+        return [{"label": "All papers", "terms": T.distinctive_terms(phrase_sets, phrase_sets, 5), "idx": list(range(len(items)))}]
     vecs = paper_vectors(wid, items) if wid else get_embedder().embed(texts)
     k = max(2, min(8, round(math.sqrt(len(items) / 2))))
     labels = _kmeans(vecs, k)
@@ -124,7 +125,7 @@ def themes(items: list[dict], wid: str | None = None) -> list[dict]:
     out = []
     for j in sorted(set(labels.tolist())):
         idx = [i for i, lab in enumerate(labels) if lab == j]
-        terms = T.distinctive_terms([texts[i] for i in idx], texts, 5)
+        terms = T.distinctive_terms([phrase_sets[i] for i in idx], phrase_sets, 5)
         out.append({"label": ", ".join(terms[:3]).capitalize() if terms else f"Theme {j + 1}", "terms": terms, "idx": idx})
     out.sort(key=lambda t: -len(t["idx"]))
     return out
@@ -300,8 +301,9 @@ def opportunities(domain: str, gaps: list[dict], combos: list[dict], thin: list[
         facts = ("Stated gaps:\n" + "\n".join(f'- "{g["text"]}" [{refs.n(g["publication_id"])}]' for g in gaps[:10]) +
                  "\nTopic pairs rarely studied together:\n" + "\n".join(
                      f"- {c['a']} + {c['b']}: {c['together']} papers vs {c['expected']} expected" for c in combos) +
-                 "\nThin or fading areas:\n" + "\n".join(f"- {t['theme']}: {t['reason']}" for t in thin) +
-                 "\n".join(f"- {f['term']}: {f['prior']}→{f['recent']} papers" for f in fading[:4]))
+                 "\nThin or fading areas:\n" + "\n".join(
+                     [f"- {t['theme']}: {t['reason']}" for t in thin] +
+                     [f"- {f['term']}: {f['prior']}→{f['recent']} papers" for f in fading[:4]]))
         try:
             data = llm.complete_json(
                 llm.system_prompt(domain, "You identify research gaps. Ground every item in the facts given."),

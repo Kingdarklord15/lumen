@@ -102,10 +102,10 @@ def figure_search(body: FigureQuery):
 
 
 @router.post("/figures/search-image", tags=["figures"])
-async def figure_search_image(file: UploadFile = File(...), workspace_id: str | None = None, k: int = 24):
-    data = await file.read()
-    if len(data) > 15 * 1024 * 1024:
+def figure_search_image(file: UploadFile = File(...), workspace_id: str | None = None, k: int = 24):
+    if (file.size or 0) > 15 * 1024 * 1024:
         raise HTTPException(413, "image too large")
+    data = file.file.read()
     try:
         return figure_index.search_image(data, k=min(k, 100), workspace_id=workspace_id)
     except Exception as e:

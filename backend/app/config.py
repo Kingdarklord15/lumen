@@ -40,6 +40,8 @@ class Settings:
     openai_base_url: str = field(default_factory=lambda: _env("OPENAI_BASE_URL", "https://api.openai.com/v1"))
     ollama_base_url: str = field(default_factory=lambda: _env("OLLAMA_BASE_URL", "http://localhost:11434"))
     ollama_embed_model: str = field(default_factory=lambda: _env("LUMEN_OLLAMA_EMBED_MODEL", "nomic-embed-text"))
+    # How much text (in tokens) the Ollama model can read at once. More fits more evidence but uses more memory.
+    ollama_num_ctx: int = field(default_factory=lambda: int(_env("LUMEN_OLLAMA_NUM_CTX", "8192")))
     # Optional free key (https://openalex.org/settings/api-key): higher limits and cursor paging
     openalex_api_key: str = field(default_factory=lambda: _env("OPENALEX_API_KEY", ""))
     semantic_scholar_api_key: str = field(default_factory=lambda: _env("SEMANTIC_SCHOLAR_API_KEY", ""))
@@ -54,7 +56,6 @@ class Settings:
     image_embedder: str = field(default_factory=lambda: _env("LUMEN_IMAGE_EMBEDDER", "auto"))
     max_pdf_mb: int = field(default_factory=lambda: int(_env("LUMEN_MAX_PDF_MB", "50")))
     acquire_max_papers: int = 3
-    default_score_cutoff: float = 0.40
     cors_origins: list[str] = field(default_factory=lambda: _env("LUMEN_CORS", "http://localhost:5173").split(","))
     start_worker: bool = field(default_factory=lambda: _env("LUMEN_START_WORKER", "1") == "1")
 

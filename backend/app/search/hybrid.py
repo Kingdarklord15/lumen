@@ -6,12 +6,12 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 
-from ..db import get_conn, one
+from ..db import get_conn, rows
 from .embedder import embed_query
 from .index import get_or_build
+from .ranking import rrf, top
 from .rerank import diversify, get_reranker
 
-RRF_K = 60
 POOL = 60          # candidates per ranking
 RERANK_POOL = 30   # candidates the cross-encoder reads
 
@@ -36,34 +36,26 @@ class Hit:
         return asdict(self)
 
 
-def rrf(rankings: list[list[str]], k: int = RRF_K) -> dict[str, float]:
-    fused: dict[str, float] = {}
-    for ranking in rankings:
-        for rank, uid in enumerate(ranking):
-            fused[uid] = fused.get(uid, 0.0) + 1.0 / (k + rank + 1)
-    return fused
+def _details(unit_ids: list[str]) -> dict[str, dict]:
+    """Title, page, text etc. for each passage id, fetched in one go."""
+    paper_ids = [uid[4:] for uid in unit_ids if uid.startswith("abs:")]
+    chunk_ids = [uid for uid in unit_ids if not uid.startswith("abs:")]
 
+    def marks(items: list[str]) -> str:
+        return ",".join("?" * len(items))
 
-def _resolve(uid: str) -> dict | None:
+    found: dict[str, dict] = {}
     with get_conn() as c:
-        if uid.startswith("abs:"):
-            p = one(c, "SELECT id, title, year, doi, abstract FROM publications WHERE id=?", (uid[4:],))
-            if not p:
-                return None
-            return {"publication_id": p["id"], "title": p["title"], "year": p["year"], "doi": p["doi"], "page": None,
-                    "section": "abstract", "text": p["abstract"] or p["title"], "is_fulltext": False}
-        r = one(c, """SELECT ch.publication_id, ch.page, ch.section, ch.text, p.title, p.year, p.doi
-                      FROM chunks ch JOIN publications p ON p.id=ch.publication_id WHERE ch.id=?""", (uid,))
-        if not r:
-            return None
-        return {**r, "is_fulltext": True}
-
-
-def _allowed_units(publication_ids: list[str]) -> set[str]:
-    with get_conn() as c:
-        ids = {r[0] for r in c.execute(
-            f"SELECT id FROM chunks WHERE publication_id IN ({','.join('?' * len(publication_ids))})", publication_ids)}
-    return ids | {f"abs:{p}" for p in publication_ids}
+        for p in rows(c, f"SELECT id, title, year, doi, abstract FROM publications WHERE id IN ({marks(paper_ids)})", paper_ids):
+            found[f"abs:{p['id']}"] = {
+                "publication_id": p["id"], "title": p["title"], "year": p["year"], "doi": p["doi"], "page": None,
+                "section": "abstract", "text": p["abstract"] or p["title"], "is_fulltext": False}
+        for r in rows(c, f"""SELECT ch.id AS unit_id, ch.publication_id, ch.page, ch.section, ch.text, p.title, p.year, p.doi
+                             FROM chunks ch JOIN publications p ON p.id=ch.publication_id
+                             WHERE ch.id IN ({marks(chunk_ids)})""", chunk_ids):
+            unit_id = r.pop("unit_id")
+            found[unit_id] = {**r, "is_fulltext": True}
+    return found
 
 
 def search(wid: str, query: str, k: int = 8, publication_ids: list[str] | None = None,
@@ -73,32 +65,26 @@ def search(wid: str, query: str, k: int = 8, publication_ids: list[str] | None =
     idx = get_or_build(wid)
     if not idx.ids:
         return []
-    allowed = _allowed_units(publication_ids) if publication_ids else None
+    allowed = np.isin(idx.papers, publication_ids) if publication_ids else None
     queries = [query] + [q for q in (extra_queries or []) if q and q.strip() and q.strip() != query]
-    rankings: list[list[str]] = []
-    best_dense: dict[str, float] = {}
-    for qi, q in enumerate(queries):
-        qv = embed_query(q)
-        sims = idx.vectors @ qv if len(idx.ids) else np.zeros(0)
-        order = np.argsort(-sims)
-        dense_rank = [idx.ids[i] for i in order if allowed is None or idx.ids[i] in allowed][:POOL]
-        sparse_rank = [u for u, _ in idx.bm25.search(q, k=POOL * 3) if allowed is None or u in allowed][:POOL]
-        rankings += [dense_rank, sparse_rank]
-        if qi == 0:
-            best_dense = dict(zip(idx.ids, sims.tolist()))
-    fused = rrf(rankings)
-    ranked = sorted(fused.items(), key=lambda x: -x[1])
 
-    hits: list[Hit] = []
+    # 1. Rank every passage twice per query: by meaning and by keywords
+    similarity = [idx.vectors @ embed_query(q) for q in queries]
+    rankings = []
+    for q, sims in zip(queries, similarity):
+        rankings.append(top(sims, POOL, allowed))
+        rankings.append(top(idx.bm25.scores(q), POOL, allowed, above=0))
+
+    # 2. Merge the rankings and look up the best passages
+    ranked = sorted(rrf(rankings).items(), key=lambda x: -x[1])
     limit = max(k, RERANK_POOL) if rerank else k * 2
-    for uid, s in ranked:
-        info = _resolve(uid)
-        if not info:
-            continue
-        hits.append(Hit(unit_id=uid, score=round(s, 5), dense=round(best_dense.get(uid, 0.0), 4), rrf=round(s, 5), **info))
-        if len(hits) >= limit:
-            break
+    ranked = ranked[:limit]
+    details = _details([idx.ids[i] for i, _ in ranked])
+    hits = [Hit(unit_id=idx.ids[i], score=round(s, 5), dense=round(float(similarity[0][i]), 4), rrf=round(s, 5),
+                **details[idx.ids[i]])
+            for i, s in ranked if idx.ids[i] in details]
 
+    # 3. Let the reranker read the best ones properly, then spread the results over several papers
     reranker = get_reranker() if rerank else None
     if reranker and hits:
         scores = reranker.score(query, [f"{h.title}\n{h.text}" for h in hits])

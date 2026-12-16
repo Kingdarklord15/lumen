@@ -1,9 +1,9 @@
 """Ingest a PDF (or web page) for a publication: chunks + figures, then refresh indexes."""
 from __future__ import annotations
 
-import hashlib
 import logging
 import shutil
+import threading
 from pathlib import Path
 
 from ..config import settings
@@ -14,6 +14,9 @@ from .figures import extract_figures
 from .pdf_parser import ParseError, extract_pages
 
 log = logging.getLogger(__name__)
+
+# PyMuPDF can crash Python when two threads use it at once, so PDFs are opened one at a time
+_pdf_lock = threading.Lock()
 
 
 def store_pdf(pid: str, data: bytes) -> Path:
@@ -28,7 +31,8 @@ def ingest_pdf(pid: str, pdf_path: Path) -> dict:
     if pdf_path.resolve() != dest.resolve():
         shutil.copyfile(pdf_path, dest)
     try:
-        pages = extract_pages(dest)
+        with _pdf_lock:
+            pages = extract_pages(dest)
     except ParseError as e:
         service.set_publication_fields(pid, fulltext_state="parse_failed", pdf_path=str(dest))
         return {"ok": False, "error": str(e)}
@@ -37,7 +41,8 @@ def ingest_pdf(pid: str, pdf_path: Path) -> dict:
         service.set_publication_fields(pid, fulltext_state="parse_failed", pdf_path=str(dest))
         return {"ok": False, "error": "no extractable text (scanned PDF?)"}
     try:
-        figs = extract_figures(dest, settings.figures_dir, pid)
+        with _pdf_lock:
+            figs = extract_figures(dest, settings.figures_dir, pid)
     except Exception as e:  # figures are a bonus; text ingestion still counts
         log.warning("figure extraction failed for %s: %s", pid, e)
         figs = []
@@ -66,7 +71,7 @@ def ingest_text(pid: str, text: str, page: int = 1) -> dict:
 def after_ingest(pids: list[str]) -> None:
     """Refresh every workspace index that contains these papers, plus the figure index."""
     from ..figures.figure_index import add_publications as add_figs
-    from ..search.index import append_publications
+    from ..search.index import rebuild
 
     if not pids:
         return
@@ -74,12 +79,8 @@ def after_ingest(pids: list[str]) -> None:
         wids = {r[0] for r in c.execute(
             f"SELECT DISTINCT workspace_id FROM workspace_publications WHERE publication_id IN ({','.join('?' * len(pids))})", pids)}
     for wid in wids:
-        append_publications(wid, pids)
+        rebuild(wid)
     try:
         add_figs(pids)
     except Exception as e:
         log.warning("figure index update failed: %s", e)
-
-
-def sha1(data: bytes) -> str:
-    return hashlib.sha1(data).hexdigest()

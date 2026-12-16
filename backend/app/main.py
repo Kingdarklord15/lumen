@@ -1,7 +1,8 @@
-"""Lumen API — run with: uvicorn app.main:app --reload --port 8000"""
+"""Lumen API — run with: uvicorn app.main:app --reload --port 8765"""
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -16,9 +17,22 @@ from .jobs.queue import start_worker, stop_worker
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
+def load_models() -> None:
+    """Load the search models in the background at start-up, so the first question doesn't have to wait for them."""
+    from .search.embedder import get_embedder
+    from .search.rerank import get_reranker
+
+    try:
+        get_embedder()
+        get_reranker()
+    except Exception:
+        logging.getLogger(__name__).exception("could not load the search models")
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
+    threading.Thread(target=load_models, name="lumen-load-models", daemon=True).start()
     if settings.start_worker:
         start_worker()
     yield
@@ -34,15 +48,14 @@ def create_app() -> FastAPI:
 
     @app.get("/api/health")
     def health():
-        from .llm.client import available, model_name
-        from .search import rerank
-        from .search.embedder import get_embedder
+        from .llm import client as llm
+        from .search import embedder, rerank
 
-        up = available()
-        r = rerank._reranker
-        return {"ok": True, "app": settings.app_name, "llm": settings.llm_provider if up else "none",
-                "llm_model": model_name() if up else None, "llm_configured": settings.llm_provider,
-                "embedder": get_embedder().name, "reranker": r.name if r else settings.reranker,
+        problem = llm.problem()
+        return {"ok": True, "app": settings.app_name, "llm": "none" if problem else settings.llm_provider,
+                "llm_model": None if problem else llm.model_name(), "llm_problem": problem,
+                # null while the search models are still loading
+                "embedder": embedder.loaded_name(), "reranker": rerank.loaded_name(),
                 "query_rewrite": settings.query_rewrite, "contact_email_set": bool(settings.contact_email)}
 
     return app

@@ -7,6 +7,8 @@ import time
 from typing import Any, Callable, Protocol
 from urllib.parse import urlparse
 
+import requests
+
 from .config import settings
 
 
@@ -31,30 +33,36 @@ _HOST_INTERVAL = {
     "api.semanticscholar.org": 1.05,
     "api.unpaywall.org": 0.1,
     "export.arxiv.org": 3.0,
+    "arxiv.org": 1.0,
 }
-_last_call: dict[str, float] = {}
+_next_turn: dict[str, float] = {}
 _lock = threading.Lock()
+_local = threading.local()
 
 
 def _default_transport(method: str, url: str, **kw) -> Response:
-    import requests
-
-    return requests.request(method, url, timeout=kw.pop("timeout", 30), **kw)
+    """One session per thread: it keeps connections open, so repeat calls to a site skip the slow handshake."""
+    if not hasattr(_local, "session"):
+        _local.session = requests.Session()
+    return _local.session.request(method, url, timeout=kw.pop("timeout", 30), **kw)
 
 
 transport: Callable[..., Response] = _default_transport
 
 
 def _throttle(url: str) -> None:
+    """Wait for our turn with this host. The turn is booked while holding the lock, but the waiting
+    happens after letting go of it, so one slow host never holds up requests to the others."""
     host = urlparse(url).netloc
     gap = _HOST_INTERVAL.get(host, 0.0)
     if not gap:
         return
     with _lock:
-        wait = _last_call.get(host, 0) + gap - time.monotonic()
-        if wait > 0:
-            time.sleep(wait)
-        _last_call[host] = time.monotonic()
+        now = time.monotonic()
+        turn = max(now, _next_turn.get(host, 0.0))
+        _next_turn[host] = turn + gap
+    if turn > now:
+        time.sleep(turn - now)
 
 
 def request(method: str, url: str, *, params: dict | None = None, headers: dict | None = None,
@@ -62,22 +70,22 @@ def request(method: str, url: str, *, params: dict | None = None, headers: dict 
     hdrs = {"User-Agent": settings.user_agent}
     if headers:
         hdrs.update(headers)
-    delay = 1.0
-    last: Response | None = None
+    kw: dict[str, Any] = {"params": params, "headers": hdrs, "stream": stream, "timeout": timeout}
+    if json is not None:
+        kw["json"] = json
     for attempt in range(retries):
+        last_try = attempt == retries - 1
         _throttle(url)
-        kw: dict[str, Any] = {"params": params, "headers": hdrs, "stream": stream, "timeout": timeout}
-        if json is not None:
-            kw["json"] = json
-        resp = transport(method, url, **kw)
-        if resp.status_code in (429, 500, 502, 503, 504) and attempt < retries - 1:
-            last = resp
-            time.sleep(delay)
-            delay *= 2
-            continue
-        return resp
-    assert last is not None
-    return last
+        try:
+            resp = transport(method, url, **kw)
+        except requests.ConnectionError:
+            if last_try or method != "GET":       # only reads are safe to repeat
+                raise
+        else:
+            if last_try or resp.status_code not in (429, 500, 502, 503, 504):
+                return resp
+        time.sleep(2 ** attempt)                  # 1 s, then 2 s, then 4 s
+    raise RuntimeError("retries must be at least 1")
 
 
 def get_json(url: str, *, params: dict | None = None, headers: dict | None = None) -> Any:

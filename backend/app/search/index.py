@@ -1,55 +1,47 @@
-"""Per-workspace indexes: one dense index (vector_index.npz) and one BM25 index (bm25.pkl).
-The dense index is appended incrementally; BM25 is rebuilt after each ingest batch.
-Both are guarded by a per-workspace lock (file lock when `filelock` is installed)."""
+"""The search index of each workspace: a vector for every passage (search by meaning) and a BM25
+keyword index (search by words). Both are saved in the workspace's folder.
+
+There is one way to update it: `rebuild`. It lists everything that should be searchable and only
+embeds the texts that are new or have changed (embedding is the slow part); the rest is reused.
+Before each search, `stale_publications` checks that the index still matches the library, so papers
+that were added, read or removed in the meantime are picked up by themselves."""
 from __future__ import annotations
 
+import hashlib
+import logging
 import pickle
-import threading
-from contextlib import contextmanager
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
+from filelock import FileLock, Timeout
 
 from ..config import settings
 from ..db import get_conn
 from .bm25 import BM25
 from .embedder import get_embedder
 
-_locks: dict[str, threading.RLock] = {}
-_cache: dict[str, tuple[float, "WorkspaceIndex"]] = {}
-_guard = threading.Lock()
+log = logging.getLogger(__name__)
+Progress = Callable[[float, str], None]
+
+EMBED_BATCH = 256
+SYNC_REPAIR_MAX = 10       # up to this many out-of-date papers are fixed during a search; more go to a background job
 
 
-_held = threading.local()
+class WorkspaceIndex:
+    """One row per searchable passage; `ids`, `papers` and `vectors` are in the same order."""
+
+    def __init__(self, ids: list[str], papers: list[str], vectors: np.ndarray, bm25: BM25, embedder: str):
+        self.ids, self.vectors, self.bm25, self.embedder = ids, vectors, bm25, embedder
+        self.papers = np.array(papers, dtype=str)                       # which paper each passage belongs to
+        self.kinds = {p: _kind(uid) for uid, p in zip(ids, papers)}     # paper → "abstract" | "fulltext"
 
 
-@contextmanager
-def ws_lock(wid: str):
-    """Re-entrant per workspace: a thread that already holds the lock (e.g. append → rebuild)
-    must not take the file lock a second time, or it would wait on itself."""
-    with _guard:
-        lk = _locks.setdefault(wid, threading.RLock())
-    depth: dict[str, int] = getattr(_held, "depth", None) or {}
-    _held.depth = depth
-    with lk:
-        if depth.get(wid):
-            depth[wid] += 1
-            try:
-                yield
-            finally:
-                depth[wid] -= 1
-            return
-        depth[wid] = 1
-        try:
-            try:
-                from filelock import FileLock  # type: ignore
-            except ImportError:
-                yield
-                return
-            with FileLock(str(settings.workspace_dir(wid) / ".index.lock"), timeout=120):
-                yield
-        finally:
-            depth[wid] = 0
+_cache: dict[str, tuple[float, WorkspaceIndex]] = {}      # workspace id → (file time, index)
+
+
+def _kind(unit_id: str) -> str:
+    return "abstract" if unit_id.startswith("abs:") else "fulltext"
 
 
 def _paths(wid: str) -> tuple[Path, Path]:
@@ -57,145 +49,153 @@ def _paths(wid: str) -> tuple[Path, Path]:
     return d / "vector_index.npz", d / "bm25.pkl"
 
 
-def workspace_units(wid: str, only_pids: list[str] | None = None) -> list[tuple[str, str]]:
-    """(unit_id, text) for every searchable unit: full-text chunks, or the abstract
-    as a stand-in when a paper has no full text yet."""
+def _fingerprint(text: str) -> str:
+    return hashlib.blake2b(text.encode("utf-8", "replace"), digest_size=8).hexdigest()
+
+
+# ---------- what should be searchable ----------
+
+_PAPERS_SQL = """
+    SELECT p.id, p.title, p.abstract,
+           p.fulltext_state = 'ingested' AND EXISTS (SELECT 1 FROM chunks WHERE publication_id = p.id) AS has_text
+    FROM workspace_publications wp JOIN publications p ON p.id = wp.publication_id
+    WHERE wp.workspace_id = ?"""
+
+
+def workspace_units(wid: str) -> list[tuple[str, str, str]]:
+    """(passage id, paper id, text) for everything searchable: the full-text passages of papers
+    Lumen has read, or the abstract for the others."""
+    units: list[tuple[str, str, str]] = []
     with get_conn() as c:
-        sql_pubs = "SELECT p.id, p.title, p.abstract, p.fulltext_state FROM workspace_publications wp JOIN publications p ON p.id=wp.publication_id WHERE wp.workspace_id=?"
-        pubs = c.execute(sql_pubs, (wid,)).fetchall()
-        if only_pids is not None:
-            keep = set(only_pids)
-            pubs = [p for p in pubs if p["id"] in keep]
-        units: list[tuple[str, str]] = []
-        for p in pubs:
-            if p["fulltext_state"] == "ingested":
-                for ch in c.execute("SELECT id, text, section FROM chunks WHERE publication_id=? ORDER BY seq", (p["id"],)):
-                    units.append((ch["id"], f"{p['title']} — {ch['section']}\n{ch['text']}"))
-            elif p["title"]:
-                units.append((f"abs:{p['id']}", f"{p['title']}\n{p['abstract'] or ''}"))
+        for pid, title, abstract, has_text in c.execute(_PAPERS_SQL, (wid,)).fetchall():
+            if has_text:
+                chunks = c.execute("SELECT id, section, text FROM chunks WHERE publication_id=? ORDER BY seq", (pid,))
+                units += [(cid, pid, f"{title} — {section}\n{text}") for cid, section, text in chunks]
+            elif title:
+                units.append((f"abs:{pid}", pid, f"{title}\n{abstract or ''}"))
     return units
 
 
-class WorkspaceIndex:
-    def __init__(self, ids: list[str], vectors: np.ndarray, bm25: BM25, embedder: str):
-        self.ids, self.vectors, self.bm25, self.embedder = ids, vectors, bm25, embedder
-        self.idset = set(ids)
-
-    def dense_search(self, qv: np.ndarray, k: int = 50) -> list[tuple[str, float]]:
-        if not self.ids:
-            return []
-        sims = self.vectors @ qv
-        top = np.argsort(-sims)[:k]
-        return [(self.ids[i], float(sims[i])) for i in top]
+def stale_publications(wid: str, idx: WorkspaceIndex) -> list[str]:
+    """Papers where the index and the library disagree: not indexed yet, read in full since the last
+    update, or removed from the workspace."""
+    with get_conn() as c:
+        wanted = {pid: "fulltext" if has_text else "abstract"
+                  for pid, title, _, has_text in c.execute(_PAPERS_SQL, (wid,)) if title or has_text}
+    return sorted(pid for pid in wanted.keys() | idx.kinds.keys() if wanted.get(pid) != idx.kinds.get(pid))
 
 
-def rebuild(wid: str) -> WorkspaceIndex:
-    """Full rebuild (used after a harvest, or when the embedder changes)."""
-    emb = get_embedder()
-    with ws_lock(wid):
-        units = workspace_units(wid)
-        ids = [u[0] for u in units]
-        texts = [u[1] for u in units]
-        vecs = emb.embed(texts) if texts else np.zeros((0, emb.dim), dtype=np.float32)
-        bm = BM25().build(ids, texts)
-        _save(wid, ids, vecs, bm, emb.name)
-        idx = WorkspaceIndex(ids, vecs, bm, emb.name)
-        _cache.pop(wid, None)
-        return idx
+# ---------- saving and loading ----------
 
-
-def append_publications(wid: str, pids: list[str]) -> None:
-    """Incremental: drop the papers' old units, embed only their new units, rebuild BM25."""
-    emb = get_embedder()
-    with ws_lock(wid):
-        idx = load(wid, use_cache=False)
-        if idx is None or idx.embedder != emb.name:
-            rebuild(wid)
-            return
-        pidset = set(pids)
-        new_units = workspace_units(wid, only_pids=pids)
-        with get_conn() as c:
-            stale = {r[0] for r in c.execute(
-                f"SELECT id FROM chunks WHERE publication_id IN ({','.join('?' * len(pids))})", pids)} if pids else set()
-        stale |= {f"abs:{p}" for p in pidset}
-        keep = [i for i, uid in enumerate(idx.ids) if uid not in stale]
-        ids = [idx.ids[i] for i in keep] + [u[0] for u in new_units]
-        vecs = np.vstack([idx.vectors[keep] if keep else np.zeros((0, emb.dim), dtype=np.float32),
-                          emb.embed([u[1] for u in new_units]) if new_units else np.zeros((0, emb.dim), dtype=np.float32)])
-        all_units = dict(workspace_units(wid))
-        bm = BM25().build(ids, [all_units.get(i, "") for i in ids])
-        _save(wid, ids, vecs, bm, emb.name)
-        _cache.pop(wid, None)
-
-
-def _save(wid: str, ids: list[str], vecs: np.ndarray, bm: BM25, embedder: str) -> None:
+def _save(wid: str, idx: WorkspaceIndex, fingerprints: list[str]) -> None:
+    """Write to temporary files first, then swap them in, so a crash never leaves a half-written index."""
     vpath, bpath = _paths(wid)
-    tmp = vpath.with_suffix(".tmp.npz")
-    np.savez_compressed(tmp, ids=np.array(ids, dtype=object), vectors=vecs.astype(np.float32), embedder=np.array(embedder))
-    tmp.replace(vpath)
-    with open(bpath.with_suffix(".tmp"), "wb") as f:
-        pickle.dump(bm, f)
-    bpath.with_suffix(".tmp").replace(bpath)
+    vtmp, btmp = vpath.with_suffix(".tmp.npz"), bpath.with_suffix(".tmp")
+    np.savez(vtmp, ids=np.array(idx.ids, dtype=str), papers=idx.papers, fingerprints=np.array(fingerprints, dtype=str),
+             vectors=idx.vectors, embedder=np.array(idx.embedder))
+    btmp.write_bytes(pickle.dumps(idx.bm25))
+    btmp.replace(bpath)
+    vtmp.replace(vpath)
+    _cache[wid] = (vpath.stat().st_mtime, idx)
 
 
 def load(wid: str, use_cache: bool = True) -> WorkspaceIndex | None:
+    """The saved index, or None when there isn't a usable one."""
     vpath, bpath = _paths(wid)
     if not vpath.exists() or not bpath.exists():
         return None
     mtime = vpath.stat().st_mtime
     if use_cache and wid in _cache and _cache[wid][0] == mtime:
         return _cache[wid][1]
-    data = np.load(vpath, allow_pickle=True)
-    with open(bpath, "rb") as f:
-        bm = pickle.load(f)  # our own file, written by _save
-    idx = WorkspaceIndex(list(data["ids"]), data["vectors"], bm, str(data["embedder"]))
+    with np.load(vpath, allow_pickle=True) as data:
+        if "papers" not in data:
+            return None                                # saved by an older version of Lumen
+        ids, papers, vectors = data["ids"].tolist(), data["papers"].tolist(), data["vectors"]
+        embedder = str(data["embedder"])
+    bm25 = pickle.loads(bpath.read_bytes())            # our own file, written by _save
+    if bm25.ids != ids:
+        return None                                    # the two files don't belong together
+    idx = WorkspaceIndex(ids, papers, vectors, bm25, embedder)
     _cache[wid] = (mtime, idx)
     return idx
 
 
-def stale_publications(wid: str, idx: WorkspaceIndex) -> list[str]:
-    """Papers whose index entries are out of date: full text ingested but only the abstract indexed
-    (e.g. the app was closed mid-download), or papers that are not indexed at all."""
-    with get_conn() as c:
-        pubs = c.execute("""SELECT p.id, p.fulltext_state, p.title FROM workspace_publications wp JOIN publications p
-                            ON p.id=wp.publication_id WHERE wp.workspace_id=?""", (wid,)).fetchall()
-        ingested = [p[0] for p in pubs if p[1] == "ingested"]
-        has_chunks: set[str] = set()
-        for i in range(0, len(ingested), 400):
-            batch = ingested[i:i + 400]
-            has_chunks |= {r[0] for r in c.execute(
-                f"SELECT DISTINCT publication_id FROM chunks WHERE publication_id IN ({','.join('?' * len(batch))})", batch)}
-    stale = []
-    for pid, state, title in pubs:
-        if state == "ingested":
-            if pid in has_chunks and f"abs:{pid}" in idx.idset:
-                stale.append(pid)
-        elif title and f"abs:{pid}" not in idx.idset:
-            stale.append(pid)
-    return stale
+def _saved_vectors(wid: str, embedder: str) -> dict[str, tuple[str | None, np.ndarray]]:
+    """passage id → (fingerprint of its text, vector), for reuse. The fingerprint is None in old files."""
+    vpath, _ = _paths(wid)
+    if not vpath.exists():
+        return {}
+    with np.load(vpath, allow_pickle=True) as data:
+        if str(data["embedder"]) != embedder:
+            return {}                                  # vectors from different models can't be mixed
+        ids, vectors = data["ids"].tolist(), data["vectors"]
+        fingerprints = data["fingerprints"].tolist() if "fingerprints" in data else [None] * len(ids)
+    return {uid: (fp, vec) for uid, fp, vec in zip(ids, fingerprints, vectors)}
 
 
-def get_or_build(wid: str) -> WorkspaceIndex:
-    idx = load(wid)
-    if idx is None or idx.embedder != get_embedder().name:
-        return rebuild(wid)
-    stale = stale_publications(wid, idx)
-    if stale and len(stale) <= SYNC_REPAIR_MAX:
-        append_publications(wid, stale)
-        idx = load(wid, use_cache=False) or idx
-    elif stale:
-        _queue_repair(wid, stale)          # large catch-up: search the current index meanwhile
+# ---------- updating ----------
+
+def rebuild(wid: str, progress: Progress | None = None, wait: bool = True) -> WorkspaceIndex | None:
+    """Bring the index up to date and return it.
+    Only one update runs at a time per workspace. With wait=False, return None if one is already running."""
+    lock = FileLock(str(settings.workspace_dir(wid) / ".index.lock"))
+    try:
+        lock.acquire(timeout=-1 if wait else 0)
+    except Timeout:
+        return None
+    try:
+        return _rebuild(wid, progress)
+    finally:
+        lock.release()
+
+
+def _rebuild(wid: str, progress: Progress | None) -> WorkspaceIndex:
+    embedder = get_embedder()
+    units = workspace_units(wid)
+    texts = [text for _, _, text in units]
+    fingerprints = [_fingerprint(text) for text in texts]
+
+    saved = _saved_vectors(wid, embedder.name)
+    vectors = np.zeros((len(units), embedder.dim), dtype=np.float32)
+    to_embed = []
+    for i, (uid, _, _) in enumerate(units):
+        old_fingerprint, old_vector = saved.get(uid, ("", None))
+        if old_vector is not None and old_fingerprint in (None, fingerprints[i]):
+            vectors[i] = old_vector
+        else:
+            to_embed.append(i)
+    for start in range(0, len(to_embed), EMBED_BATCH):
+        batch = to_embed[start:start + EMBED_BATCH]
+        vectors[batch] = embedder.embed([texts[i] for i in batch])
+        if progress:
+            done = start + len(batch)
+            progress(done / len(to_embed), f"Indexed {done}/{len(to_embed)} new passages")
+
+    ids = [uid for uid, _, _ in units]
+    idx = WorkspaceIndex(ids, [pid for _, pid, _ in units], vectors, BM25().build(ids, texts), embedder.name)
+    _save(wid, idx, fingerprints)
+    log.info("index of %s: %d passages, %d newly embedded", wid, len(ids), len(to_embed))
     return idx
 
 
-SYNC_REPAIR_MAX = 10
+def get_or_build(wid: str) -> WorkspaceIndex:
+    """The index to search with, updated first when that is quick."""
+    idx = load(wid)
+    if idx is None or idx.embedder != get_embedder().name:
+        return rebuild(wid)  # type: ignore[return-value]
+    stale = stale_publications(wid, idx)
+    if len(stale) > SYNC_REPAIR_MAX:
+        _queue_repair(wid)                             # a big catch-up: search the current index meanwhile
+    elif stale:
+        return rebuild(wid, wait=False) or idx         # already being updated? then use what we have
+    return idx
 
 
-def _queue_repair(wid: str, stale: list[str]) -> None:
+def _queue_repair(wid: str) -> None:
     from ..jobs.queue import enqueue
 
     with get_conn() as c:
         busy = c.execute("SELECT 1 FROM jobs WHERE workspace_id=? AND kind='reindex' AND status IN ('queued','running')",
                          (wid,)).fetchone()
     if not busy:
-        enqueue("reindex", wid, publication_ids=stale)
+        enqueue("reindex", wid)

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
-
+from datetime import date
 
 from ..db import get_conn, now, one, rows
 from ..llm import client as llm
@@ -161,7 +161,7 @@ def prerequisite_trail(paper: dict, limit: int = 6) -> dict:
     year = paper.get("year") or 9999
     cands = [p for p in known.values() if p.get("title")]
     for p in cands:
-        age = max(1, (paper.get("year") or 2026) - (p.get("year") or year) + 1)
+        age = max(1, (paper.get("year") or date.today().year) - (p.get("year") or year) + 1)
         p["_score"] = math.log1p(p.get("cited_by_count") or 0) + 0.15 * min(age, 15)
     best = sorted(cands, key=lambda p: -p["_score"])[:limit]
     best.sort(key=lambda p: p.get("year") or 0)

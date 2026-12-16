@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from typing import Any, Iterator
 
 from .config import settings
+from .harvesters.base import normalize_title
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspaces (
@@ -57,6 +58,7 @@ CREATE TABLE IF NOT EXISTS workspace_publications (
     added_at REAL NOT NULL,
     PRIMARY KEY (workspace_id, publication_id)
 );
+CREATE INDEX IF NOT EXISTS idx_wp_pub ON workspace_publications(publication_id);
 
 CREATE TABLE IF NOT EXISTS chunks (
     id TEXT PRIMARY KEY,
@@ -92,6 +94,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     started_at REAL,
     finished_at REAL
 );
+CREATE INDEX IF NOT EXISTS idx_jobs_ws ON jobs(workspace_id, created_at);
 
 CREATE TABLE IF NOT EXISTS claims (
     id TEXT PRIMARY KEY,
@@ -173,7 +176,8 @@ def _connect() -> sqlite3.Connection:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(settings.db_path, timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA journal_mode=WAL")       # reading and writing can happen at the same time
+    conn.execute("PRAGMA synchronous=NORMAL")     # safe with WAL, and much faster for many small saves
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
 
@@ -181,6 +185,7 @@ def _connect() -> sqlite3.Connection:
 # Columns added after the first release; applied to existing databases on start-up
 MIGRATIONS = [
     ("reviews", "data_json", "TEXT DEFAULT '{}'"),
+    ("publications", "title_key", "TEXT"),        # simplified title, used to spot duplicate papers quickly
 ]
 
 
@@ -189,6 +194,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if column not in cols:
             conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_pub_title ON publications(title_key)")
+    untagged = conn.execute("SELECT id, title FROM publications WHERE title_key IS NULL").fetchall()
+    conn.executemany("UPDATE publications SET title_key=? WHERE id=?",
+                     [(normalize_title(p["title"]), p["id"]) for p in untagged])
 
 
 def init_db() -> None:

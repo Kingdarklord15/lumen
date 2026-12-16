@@ -10,6 +10,7 @@ import hashlib
 import math
 import re
 import threading
+from functools import lru_cache
 from typing import Protocol, Sequence
 
 import numpy as np
@@ -171,9 +172,19 @@ def get_embedder() -> Embedder:
 
 
 def embed_query(text: str) -> np.ndarray:
-    e = get_embedder()
-    fn = getattr(e, "embed_query", None)
-    return fn(text) if fn else e.embed([text])[0]
+    """The vector for a search query. Recent ones are remembered: Compare, for example, asks the same
+    five questions about every paper."""
+    return _remembered_query(get_embedder().name, text)
+
+
+@lru_cache(maxsize=256)
+def _remembered_query(embedder_name: str, text: str) -> np.ndarray:
+    return get_embedder().embed_query(text)
+
+
+def loaded_name() -> str | None:
+    """Name of the embedding model, or None while it is still loading."""
+    return _embedder.name if _embedder else None
 
 
 def set_embedder(e: Embedder | None) -> None:

@@ -105,6 +105,11 @@ def get_reranker() -> Reranker | None:
         return _reranker
 
 
+def loaded_name() -> str | None:
+    """Name of the reranker, or None while it is still loading."""
+    return "none" if settings.reranker == "none" else _reranker.name if _reranker else None
+
+
 def set_reranker(r: Reranker | None) -> None:
     global _reranker
     _reranker = r

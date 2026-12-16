@@ -101,13 +101,60 @@ def test_llm_query_plan_and_streamed_answer(monkeypatch):
     assert res["citations"][0]["used"]
 
 
-def test_ollama_provider_streams_openai_style(web, monkeypatch):
+def _use_ollama(web, monkeypatch, installed: list[str]) -> None:
     monkeypatch.setattr(settings, "llm_provider", "ollama")
-    llm._ollama_probe.update(ok=False, at=0.0)
-    web.on("GET", r"localhost:11434/api/tags", FakeResponse(200, {"models": [{"name": "llama3.1:8b"}]}))
-    sse = b"".join(f"data: {json.dumps({'choices': [{'delta': {'content': t}}]})}\n\n".encode() for t in ["Hel", "lo"]) + b"data: [DONE]\n\n"
-    web.on("POST", r"localhost:11434/v1/chat/completions", FakeResponse(200, content=sse, ctype="text/event-stream"))
+    monkeypatch.setattr(settings, "llm_model", "llama3.1:8b")
+    llm._ollama_probe.update(ok=False, at=float("-inf"), models=[])
+    web.on("GET", r"localhost:11434/api/tags", FakeResponse(200, {"models": [{"name": n} for n in installed]}))
+
+
+def test_ollama_streams_with_room_for_the_evidence(web, monkeypatch):
+    _use_ollama(web, monkeypatch, ["llama3.1:8b"])
+    sent = {}
+
+    def reply(url, params, body):
+        sent.update(body)
+        parts = [{"message": {"content": "Hel"}}, {"message": {"content": "lo"}}, {"message": {"content": ""}, "done": True}]
+        return FakeResponse(200, content=b"".join(json.dumps(p).encode() + b"\n" for p in parts), ctype="application/x-ndjson")
+
+    web.on("POST", r"localhost:11434/api/chat$", reply)
     assert llm.available() and llm.model_name() == "llama3.1:8b"
+    assert "".join(llm.stream("sys", [{"role": "user", "content": "hi"}])) == "Hello"
+    assert sent["options"]["num_ctx"] == 8192 and sent["keep_alive"] == "30m"
+    assert sent["messages"][0] == {"role": "system", "content": "sys"}
+
+
+def test_ollama_whole_reply_and_error(web, monkeypatch):
+    _use_ollama(web, monkeypatch, ["llama3.1:8b"])
+    web.on("POST", r"localhost:11434/api/chat$", FakeResponse(200, {"message": {"content": '{"a": 1}'}}))
+    assert llm.complete_json("sys", "hi") == {"a": 1}
+    web.on("POST", r"localhost:11434/api/chat$", FakeResponse(200, content=b'{"error": "out of memory"}\n'))
+    with pytest.raises(llm.LLMUnavailable, match="out of memory"):
+        list(llm.stream("sys", [{"role": "user", "content": "hi"}]))
+
+
+def test_missing_ollama_model_gives_the_command_to_run(web, monkeypatch):
+    _use_ollama(web, monkeypatch, ["mistral:latest"])
+    assert not llm.available()
+    assert "ollama pull llama3.1:8b" in llm.problem()
+    monkeypatch.setattr(settings, "llm_model", "mistral")          # no tag means ":latest"
+    assert llm.available()
+
+
+def test_openai_style_stream(web, monkeypatch):
+    monkeypatch.setattr(settings, "llm_provider", "openai")
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    sse = b"".join(f"data: {json.dumps({'choices': [{'delta': {'content': t}}]})}\n\n".encode() for t in ["Hel", "lo"]) + b"data: [DONE]\n\n"
+    web.on("POST", r"api\.openai\.com/v1/chat/completions", FakeResponse(200, content=sse, ctype="text/event-stream"))
+    assert "".join(llm.stream("sys", [{"role": "user", "content": "hi"}])) == "Hello"
+
+
+def test_anthropic_stream(web, monkeypatch):
+    monkeypatch.setattr(settings, "llm_provider", "anthropic")
+    monkeypatch.setattr(settings, "anthropic_api_key", "test-key")
+    events = [{"type": "message_start"}, {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Hello"}}, {"type": "message_stop"}]
+    sse = b"".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n".encode() for e in events)
+    web.on("POST", r"api\.anthropic\.com/v1/messages", FakeResponse(200, content=sse, ctype="text/event-stream"))
     assert "".join(llm.stream("sys", [{"role": "user", "content": "hi"}])) == "Hello"
 
 

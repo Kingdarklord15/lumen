@@ -11,14 +11,15 @@ def _items(wid: str) -> list[dict]:
     return service.workspace_publications(wid, limit=5000)["items"]
 
 
-def coauthor_counts(wid: str) -> list[dict]:
+def coauthor_counts(wid: str, items: list[dict] | None = None) -> list[dict]:
+    """Most frequent co-authors. Pass `items` when the papers are already loaded."""
     ws = service.get_workspace(wid)
     variants = ws["rules"].get("name_variants") or [ws["name"]]
     ids = set(ws["rules"].get("author_ids") or [])
     counts: Counter = Counter()
     last_year: dict[str, int] = {}
     inst: dict[str, str] = {}
-    for p in _items(wid):
+    for p in items if items is not None else _items(wid):
         for a in p.get("authors") or []:
             name = a.get("name") or ""
             if not name or (a.get("openalex_id") in ids) or any(names_match(name, v) for v in variants):
@@ -58,7 +59,7 @@ def build_profile(wid: str) -> dict:
         "top_papers": [{"id": p["id"], "title": p["title"], "year": p["year"], "venue": p.get("venue"),
                         "cited_by_count": p.get("cited_by_count"), "doi": p.get("doi"),
                         "fulltext_state": p.get("fulltext_state")} for p in top],
-        "coauthors": coauthor_counts(wid)[:15],
+        "coauthors": coauthor_counts(wid, items)[:15],
         "topics": [{"name": t, "papers": n} for t, n in topics.most_common(15)],
         "venues": [{"name": v, "papers": n} for v, n in venues.most_common(8)],
     }

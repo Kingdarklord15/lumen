@@ -1,4 +1,4 @@
-"""Semantic Scholar harvester: open-access PDFs, references and author lookup."""
+"""Semantic Scholar harvester: open-access PDFs and paper search."""
 from __future__ import annotations
 
 from typing import Any
@@ -49,14 +49,3 @@ def search_papers(query: str, limit: int = 20) -> list[Work]:
     data = http.get_json(f"{BASE}/paper/search", params={"query": query, "limit": limit, "fields": FIELDS},
                          headers=_headers()) or {}
     return [to_work(p) for p in data.get("data", [])]
-
-
-def papers_by_author_names(name_variants: list[str], limit: int = 100) -> list[Work]:
-    out: list[Work] = []
-    for name in name_variants:
-        data = http.get_json(f"{BASE}/author/search", params={"query": name, "limit": 3}, headers=_headers()) or {}
-        for author in data.get("data", [])[:1]:
-            papers = http.get_json(f"{BASE}/author/{author['authorId']}/papers",
-                                   params={"fields": FIELDS, "limit": limit}, headers=_headers()) or {}
-            out.extend(to_work(p) for p in papers.get("data", []))
-    return out

@@ -4,7 +4,6 @@ Otherwise a lightweight visual fingerprint (colour histogram + edge/layout thumb
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 from typing import Sequence
 
 import numpy as np
@@ -97,9 +96,3 @@ def get_image_embedder():
 def set_image_embedder(e) -> None:
     global _emb
     _emb = e
-
-
-def load_path(p: str | Path):
-    from PIL import Image
-
-    return Image.open(p)

@@ -1,10 +1,9 @@
 """Workspaces, their library, sources, search and the Ask agent."""
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Literal
-
-import json
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
@@ -173,11 +172,11 @@ def add_source(wid: str, body: SourceIn):
 
 
 @router.post("/workspaces/{wid}/sources/upload", status_code=201)
-async def upload_pdf(wid: str, file: UploadFile = File(...), title: str = Form("")):
+def upload_pdf(wid: str, file: UploadFile = File(...), title: str = Form("")):
     _ws_or_404(wid)
-    data = await file.read()
-    if len(data) > settings.max_pdf_mb * 1024 * 1024:
+    if (file.size or 0) > settings.max_pdf_mb * 1024 * 1024:
         raise HTTPException(413, f"PDF larger than {settings.max_pdf_mb} MB")
+    data = file.file.read()
     if not data.lstrip()[:5].startswith(b"%PDF"):
         raise HTTPException(415, "file is not a PDF")
     pid = service.upsert_publication({"title": title or (file.filename or "Uploaded PDF").removesuffix(".pdf"),

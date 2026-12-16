@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
+from functools import lru_cache
 from typing import Iterable
 
 from ..agent.evaluator import split_sentences
@@ -56,6 +57,7 @@ dimensions dimension layer layers signals signal observations observation coordi
 DANGLING = {"large", "deep", "multi", "based", "driven", "oriented", "level", "scale"}
 
 
+@lru_cache(maxsize=50_000)
 def good_single(w: str) -> bool:
     """A single word is only a topic candidate if it looks like a technical noun."""
     if AFFIL_RE.match(w):
@@ -74,7 +76,8 @@ def words(text: str) -> list[str]:
     return [w for w in _WORD.findall((text or "").lower()) if len(w) > 2]
 
 
-def phrases(text: str, max_n: int = 3) -> list[str]:
+@lru_cache(maxsize=2_000)             # trends, briefings and reviews all go through the same abstracts
+def phrases(text: str, max_n: int = 3) -> tuple[str, ...]:
     """Candidate key phrases: 1–3 word runs with no stop/generic word at either end."""
     ws = words(text)
     out: list[str] = []
@@ -89,7 +92,7 @@ def phrases(text: str, max_n: int = 3) -> list[str]:
                           or " ".join(gram[-2:]) == "large language"):
                 continue
             out.append(" ".join(gram))
-    return out
+    return tuple(out)
 
 
 def doc_phrases(texts: Iterable[str], min_df: int = 2) -> list[set[str]]:
@@ -98,28 +101,29 @@ def doc_phrases(texts: Iterable[str], min_df: int = 2) -> list[set[str]]:
     docs = [set(phrases(t)) for t in texts]
     df = Counter(p for d in docs for p in d)
     keep = {p for p, c in df.items() if c >= min_df}
-    for p in list(keep):
+    longest: dict[str, int] = {}               # word → papers using the most common longer phrase that contains it
+    for p in keep:
         if " " in p:
-            continue
-        longer = [q for q in keep if q != p and p in q.split()]
-        if longer and max(df[q] for q in longer) >= 0.8 * df[p]:
-            keep.discard(p)
+            for word in p.split():
+                longest[word] = max(longest.get(word, 0), df[p])
+    keep = {p for p in keep if " " in p or longest.get(p, 0) < 0.8 * df[p]}
     return [d & keep for d in docs]
 
 
-def distinctive_terms(group_texts: list[str], all_texts: list[str], k: int = 5) -> list[str]:
-    """Class-based TF-IDF: phrases frequent in the group but not everywhere."""
-    gdf = Counter(p for t in group_texts for p in set(phrases(t)))
-    adf = Counter(p for t in all_texts for p in set(phrases(t)))
-    n_all = len(all_texts) or 1
+def distinctive_terms(group: list[set[str]], everything: list[set[str]], k: int = 5) -> list[str]:
+    """Phrases that are frequent in the group but not everywhere (TF-IDF for groups of papers).
+    Both arguments are lists of phrase sets, one per paper: `set(phrases(text))`."""
+    gdf = Counter(p for d in group for p in d)
+    adf = Counter(p for d in everything for p in d)
+    n_all = len(everything) or 1
     scored = []
     for p, c in gdf.items():
-        if c < 2 and len(group_texts) > 2:
+        if c < 2 and len(group) > 2:
             continue
         if n_all >= 20 and adf[p] > 0.35 * n_all:
             continue                      # in a third of all papers: describes the whole workspace, not this group
         idf = math.log(n_all / (1 + adf[p])) if n_all >= 20 else math.log(1 + n_all / (1 + adf[p]))
-        scored.append((c / max(1, len(group_texts)) * idf * (1.15 if " " in p else 1.0), p))
+        scored.append((c / max(1, len(group)) * idf * (1.15 if " " in p else 1.0), p))
     scored.sort(reverse=True)
     out: list[str] = []
     for _, p in scored:

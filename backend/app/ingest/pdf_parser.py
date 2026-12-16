@@ -11,10 +11,10 @@ class ParseError(RuntimeError):
 def extract_pages(pdf_path: Path) -> list[tuple[int, str]]:
     """Returns [(page_number starting at 1, text)]."""
     try:
-        import fitz  # type: ignore  # PyMuPDF
+        import pymupdf  # type: ignore
 
         try:
-            doc = fitz.open(pdf_path)
+            doc = pymupdf.open(pdf_path)
         except Exception as e:
             raise ParseError(str(e)) from e
         with doc:
@@ -35,7 +35,3 @@ def extract_pages(pdf_path: Path) -> list[tuple[int, str]]:
         pages.append((i + 1, tp.get_text_range() or ""))
     pdf.close()
     return pages
-
-
-def page_count(pdf_path: Path) -> int:
-    return len(extract_pages(pdf_path))

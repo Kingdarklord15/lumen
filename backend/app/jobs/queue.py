@@ -58,10 +58,12 @@ def get_job(jid: str) -> dict | None:
 
 
 def list_jobs(workspace_id: str | None = None, limit: int = 50) -> list[dict]:
+    """Recent jobs without their log, which can be long; /jobs/{id} has it."""
+    sql = "SELECT id, workspace_id, kind, params_json, status, progress, result_json, created_at, started_at, finished_at FROM jobs"
     with get_conn() as c:
         if workspace_id:
-            return rows(c, "SELECT * FROM jobs WHERE workspace_id=? ORDER BY created_at DESC LIMIT ?", (workspace_id, limit))
-        return rows(c, "SELECT * FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,))
+            return rows(c, f"{sql} WHERE workspace_id=? ORDER BY created_at DESC LIMIT ?", (workspace_id, limit))
+        return rows(c, f"{sql} ORDER BY created_at DESC LIMIT ?", (limit,))
 
 
 # Network-bound jobs (downloads, harvests) run in their own lane so analysis jobs

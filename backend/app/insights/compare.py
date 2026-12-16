@@ -89,10 +89,10 @@ def compare(wid: str, publication_ids: list[str], aspects: list[str] | None = No
     if not synthesis:
         docs = {pid: " ".join(c["quote"] for c in cells[pid].values()) + " " + (service.get_publication(pid).get("abstract") or "")
                 for pid in pids}
-        alltexts = list(docs.values())
+        phrase_sets = {pid: set(T.phrases(text)) for pid, text in docs.items()}
         parts = []
         for i, pid in enumerate(pids, 1):
-            terms = T.distinctive_terms([docs[pid]], alltexts, 3)
+            terms = T.distinctive_terms([phrase_sets[pid]], list(phrase_sets.values()), 3)
             if terms:
                 parts.append(f"P{i} stands out for {', '.join(terms)}")
         synthesis = ("; ".join(parts) + ". " if parts else "") + \

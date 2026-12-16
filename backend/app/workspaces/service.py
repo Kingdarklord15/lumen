@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import shutil
 from typing import Any
 
+from ..config import settings
 from ..db import get_conn, new_id, now, one, rows
 from ..harvesters.base import Work, normalize_title
 from .rules import WORKSPACE_TYPES, VerificationRules
@@ -75,15 +77,14 @@ def update_workspace(wid: str, **fields: Any) -> dict:
 
 
 def delete_workspace(wid: str) -> None:
+    """Delete a workspace with its jobs, reviews, chats and search index. The papers themselves stay."""
     get_workspace(wid)
     with get_conn() as c:
-        c.execute("DELETE FROM workspace_publications WHERE workspace_id=?", (wid,))
-        c.execute("DELETE FROM workspaces WHERE id=?", (wid,))
-        c.execute("DELETE FROM jobs WHERE workspace_id=?", (wid,))
-
-
-def rules_for(wid: str) -> VerificationRules:
-    return VerificationRules.from_dict(get_workspace(wid)["rules"])
+        for table in ("workspace_publications", "jobs", "reviews"):
+            c.execute(f"DELETE FROM {table} WHERE workspace_id=?", (wid,))
+        c.execute("DELETE FROM members WHERE lab_workspace_id=? OR researcher_workspace_id=?", (wid, wid))
+        c.execute("DELETE FROM workspaces WHERE id=?", (wid,))      # its chats are deleted with it (ON DELETE CASCADE)
+    shutil.rmtree(settings.workspace_dir(wid), ignore_errors=True)
 
 
 # ---------- publications ----------
@@ -97,11 +98,10 @@ def _find_existing(c, w: Work) -> dict | None:
         p = one(c, "SELECT * FROM publications WHERE openalex_id=?", (w["openalex_id"],))
         if p:
             return p
-    nt = normalize_title(w.get("title", ""))
-    if len(nt) > 20:
-        for p in rows(c, "SELECT * FROM publications WHERE year IS ? OR year IS NULL", (w.get("year"),)):
-            if normalize_title(p["title"]) == nt:
-                return p
+    title_key = normalize_title(w.get("title", ""))
+    if len(title_key) > 20:          # short titles ("Introduction") are too common to match on
+        return one(c, "SELECT * FROM publications WHERE title_key=? AND (year IS ? OR year IS NULL)",
+                   (title_key, w.get("year")))
     return None
 
 
@@ -135,13 +135,13 @@ def upsert_publication(w: Work) -> str:
         pid = new_id()
         c.execute(
             "INSERT INTO publications (id,doi,openalex_id,s2_id,title,abstract,year,venue,authors_json,concepts_json,"
-            "cited_by_count,referenced_works_json,oa_status,oa_pdf_url,source_api,created_at)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "cited_by_count,referenced_works_json,oa_status,oa_pdf_url,source_api,title_key,created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (pid, w.get("doi"), w.get("openalex_id"), w.get("s2_id"), w.get("title") or "(untitled)",
              w.get("abstract", ""), w.get("year"), w.get("venue", ""), json.dumps(w.get("authors") or []),
              json.dumps(w.get("concepts") or []), w.get("cited_by_count") or 0,
              json.dumps(w.get("referenced_works") or []), w.get("oa_status") or "unknown", w.get("oa_pdf_url"),
-             w.get("source_api", ""), now()),
+             w.get("source_api", ""), normalize_title(w.get("title") or "(untitled)"), now()),
         )
         return pid
 
@@ -175,6 +175,12 @@ def set_publication_fields(pid: str, **fields: Any) -> None:
         c.execute(f"UPDATE publications SET {', '.join(f'{k}=?' for k in fields)} WHERE id=?", (*fields.values(), pid))
 
 
+# Everything a list of papers needs. Left out: the reference list, which is long and only used for one paper at a time.
+_LIST_COLUMNS = ", ".join(f"p.{col}" for col in (
+    "id", "doi", "openalex_id", "title", "abstract", "year", "venue", "authors_json", "concepts_json", "cited_by_count",
+    "oa_status", "oa_pdf_url", "fulltext_state", "source_api", "created_at"))
+
+
 def workspace_publications(wid: str, *, q: str = "", oa: str = "", fulltext: str = "", year_from: int | None = None,
                            limit: int = 200, offset: int = 0, sort: str = "year") -> dict:
     where, params = ["wp.workspace_id=?"], [wid]
@@ -195,7 +201,7 @@ def workspace_publications(wid: str, *, q: str = "", oa: str = "", fulltext: str
     sql_where = " AND ".join(where)
     with get_conn() as c:
         total = c.execute(f"SELECT COUNT(*) FROM workspace_publications wp JOIN publications p ON p.id=wp.publication_id WHERE {sql_where}", params).fetchone()[0]
-        items = rows(c, f"""SELECT p.*, wp.verification_score, wp.added_by, wp.added_at
+        items = rows(c, f"""SELECT {_LIST_COLUMNS}, wp.verification_score, wp.added_by, wp.added_at
                             FROM workspace_publications wp JOIN publications p ON p.id=wp.publication_id
                             WHERE {sql_where} ORDER BY {order} LIMIT ? OFFSET ?""", (*params, limit, offset))
     return {"total": total, "items": items}

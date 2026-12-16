@@ -37,11 +37,11 @@ def _captions_from_text(text: str) -> list[tuple[str, str]]:
 def extract_figures(pdf_path: Path, out_dir: Path, pub_id: str) -> list[ExtractedFigure]:
     out_dir.mkdir(parents=True, exist_ok=True)
     try:
-        import fitz  # type: ignore
+        import pymupdf  # type: ignore
     except ImportError:
         return _extract_with_pdfium(pdf_path, out_dir, pub_id)
     figs: list[ExtractedFigure] = []
-    with fitz.open(pdf_path) as doc:
+    with pymupdf.open(pdf_path) as doc:
         for pno, page in enumerate(doc, start=1):
             blocks = page.get_text("blocks")
             caption_blocks = [(b[1], b[4]) for b in blocks if CAPTION_RE.match(b[4] or "")]
@@ -56,7 +56,7 @@ def extract_figures(pdf_path: Path, out_dir: Path, pub_id: str) -> list[Extracte
                 label = f"Figure {m.group(2)}" if m else f"p{pno}-img{n + 1}"
                 path = out_dir / f"{pub_id}_p{pno}_{n + 1}.png"
                 try:
-                    pix = page.get_pixmap(clip=fitz.Rect(x0, y0, x1, y1), dpi=144)
+                    pix = page.get_pixmap(clip=pymupdf.Rect(x0, y0, x1, y1), dpi=144)
                     pix.save(path)
                 except Exception:
                     continue
